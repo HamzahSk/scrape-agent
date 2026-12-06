@@ -13,9 +13,9 @@ run-name: free-pi · ${{ inputs.model || 'particle' }} · ${{ github.event_name 
 
 on:
   # Auto-run saat prompt.md berubah: isi file itu jadi prompt agent.
-  push:
-    paths:
-      - prompt.md
+#  push:
+#    paths:
+#      - prompt.md
   workflow_dispatch:
     inputs:
       prompt:

@@ -13,11 +13,11 @@ on:
         default: false
 
   # Aktifkan jika ingin otomatis berjalan saat prompt.md berubah.
-  push:
-    branches:
-      - main
-    paths:
-      - "prompt.md"
+#  push:
+#    branches:
+#      - main
+#    paths:
+#      - "prompt.md"
 
 concurrency:
   group: codex-${{ github.workflow }}-${{ github.ref }}

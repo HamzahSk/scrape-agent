@@ -27,6 +27,7 @@ config_dir="${FREEBUFF_HOME:?FREEBUFF_HOME must point to a persistent directory 
 state_dir="${FREEBUFF_RECOVERY_DIR:-${RUNNER_TEMP:-/tmp}/freebuff-recovery}"
 run_label="${GITHUB_RUN_ATTEMPT:-local}"
 execution_log="$state_dir/execution-$run_label.log"
+live_log="$state_dir/live-pane.log"
 done_marker=".freebuff-ci-done"
 session_name="freebuff-ci"
 
@@ -190,6 +191,10 @@ start_session() {
     exec freebuff --cwd $(printf '%q' "$PWD") --trust-agents"
 
   tmux new-session -d -s "$session_name" -x 220 -y 60 "$launch"
+
+  # Pipe output pane ke file supaya bisa di-tail realtime ke log GitHub Actions.
+  : > "$live_log"
+  tmux pipe-pane -t "$session_name" -o "cat >> $(printf '%q' "$live_log")"
 }
 
 wait_for_ui() {
@@ -232,16 +237,27 @@ send_prompt() {
 wait_for_completion() {
   local timeout_seconds="$1"
   local deadline=$(( SECONDS + timeout_seconds ))
+  local tail_pid=""
+
+  # Stream pane output realtime ke stdout (log GitHub Actions).
+  if [[ -f "$live_log" ]]; then
+    stdbuf -oL tail -n +1 -F "$live_log" 2>/dev/null &
+    tail_pid=$!
+  fi
 
   while (( SECONDS < deadline )); do
     if [[ -f "$done_marker" ]]; then
+      if [[ -n "$tail_pid" ]]; then kill "$tail_pid" 2>/dev/null || true; wait "$tail_pid" 2>/dev/null || true; fi
       return 0
     fi
     if ! session_alive; then
+      if [[ -n "$tail_pid" ]]; then kill "$tail_pid" 2>/dev/null || true; wait "$tail_pid" 2>/dev/null || true; fi
       return 2
     fi
     sleep 5
   done
+
+  if [[ -n "$tail_pid" ]]; then kill "$tail_pid" 2>/dev/null || true; wait "$tail_pid" 2>/dev/null || true; fi
   return 1
 }
 
@@ -357,6 +373,9 @@ for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
     prompt_to_send="$state_dir/recovery-${run_label}-${attempt}.md"
     printf '%s\n' "$recovery_prompt" > "$prompt_to_send"
     echo "Resuming the existing freebuff session with a recovery prompt."
+    # Mulai ulang pipe output pane untuk streaming realtime.
+    : > "$live_log"
+    tmux pipe-pane -t "$session_name" -o "cat >> $(printf '%q' "$live_log")"
     tmux send-keys -t "$session_name" Escape >/dev/null 2>&1 || true
     sleep 2
     send_prompt "$prompt_to_send" || true
