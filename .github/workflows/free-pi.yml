@@ -167,8 +167,10 @@ jobs:
           INPUT_TOOLS: ${{ inputs.tools }}
         run: |
           set -Eeuo pipefail
+          # Nilai FREEPI_* ditulis ke $GITHUB_ENV, jadi baru tersedia di step
+          # berikutnya (bukan di step ini); ringkasan model/thinking dicetak
+          # oleh config.mjs sendiri.
           node .github/free-pi/config.mjs
-          echo "Model: free-pi/${FREEPI_MODEL} (thinking ${FREEPI_THINKING})"
 
       - name: Set up Java 17
         if: env.ENABLE_ANDROID_EMULATOR == '1'
@@ -463,7 +465,7 @@ jobs:
           echo "Repository: $GITHUB_WORKSPACE"
           echo "Project: scrape-agent (Node.js web & app scraping toolkit)"
           echo "Node: $(node --version) / npm: $(npm --version)"
-          echo "Model: free-pi/${FREEPI_MODEL} (thinking ${FREEPI_THINKING})"
+          echo "Model: free-pi/${FREEPI_MODEL:-unknown} (thinking ${FREEPI_THINKING:-unknown})"
 
           bash .github/scripts/run-free-pi-with-recovery.sh "$FREEPI_PROMPT_FILE"
 
