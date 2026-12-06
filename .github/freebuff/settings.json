@@ -1,0 +1,9 @@
+{
+  "mode": "DEFAULT",
+  "adsEnabled": false,
+  "hasSubmittedFirstPrompt": true,
+  "freebuffModel": "deepseek/deepseek-v4-flash",
+  "freebuffReasoningEfforts": {
+    "deepseek/deepseek-v4-flash": "low"
+  }
+}

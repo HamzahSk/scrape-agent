@@ -13,6 +13,7 @@ File pendukung:
 | File | Fungsi |
 | --- | --- |
 | `.github/freebuff/upload-token.mjs` | Ambil token freebuff dari kredensial terminal, lalu simpan sebagai secret repo |
+| `.github/freebuff/settings.json` | Konfigurasi CLI: model default, reasoning effort, mode, ads |
 | `.github/scripts/run-freebuff-with-recovery.sh` | Menjalankan TUI freebuff di tmux, retry, checkpoint worktree, dan recap |
 
 ## 1. Login freebuff di terminal
@@ -97,7 +98,47 @@ jq -r '.default.authToken' ~/.config/manicode/credentials.json \
 Atau lewat UI: **Settings → Secrets and variables → Actions → New repository
 secret**, nama harus `FREEBUFF_TOKEN`.
 
-## 3. Jalankan workflow
+## 3. Atur model dan perilaku agent
+
+Edit `.github/freebuff/settings.json`. Script recovery menyalin file ini ke
+`$FREEBUFF_CONFIG_DIR/settings.json` sebelum CLI dijalankan, jadi nilainya
+berlaku untuk setiap run.
+
+```json
+{
+  "mode": "DEFAULT",
+  "adsEnabled": false,
+  "hasSubmittedFirstPrompt": true,
+  "freebuffModel": "deepseek/deepseek-v4-flash",
+  "freebuffReasoningEfforts": {
+    "deepseek/deepseek-v4-flash": "high"
+  }
+}
+```
+
+| Field | Nilai | Arti |
+| --- | --- | --- |
+| `freebuffModel` | id model kanonik | Model yang dipakai saat sesi dimulai |
+| `freebuffReasoningEfforts` | `{ "<model id>": "<effort>" }` | Reasoning effort per model |
+| `mode` | `DEFAULT`, `LITE`, `MAX`, `PLAN` | Harness agent; `DEFAULT` paling pas untuk tugas biasa |
+| `adsEnabled` | boolean | Tampilkan placement iklan di TUI; `false` disarankan untuk CI |
+| `hasSubmittedFirstPrompt` | boolean | `true` melewati suggested prompt untuk pengguna baru |
+
+Catatan:
+
+- Gunakan **id kanonik**, bukan nama tampilan. Default CLI adalah
+  `deepseek/deepseek-v4-flash`. Daftar id yang dikenal versi CLI bisa dilihat
+dengan mengetik `/model` di terminal, atau dari
+  `common/src/constants/freebuff-model-ids.ts` di repo freebuff.
+- Nilai `freebuffReasoningEfforts` divalidasi terhadap ladder model. Nilai yang
+  tidak didukung model tersebut akan dibuang dan model memakai default-nya.
+  DeepSeek V4 memakai `minimal` / `low` / `high` / `max`.
+- Field yang tidak dikenal akan diabaikan CLI (loader-nya allowlist).
+- Untuk memakai file konfigurasi lain, set
+  `FREEBUFF_SETTINGS_FILE=/path/absolut/settings.json`. Hapus `freebuffModel`
+  bila ingin selalu mengikuti default CLI.
+
+## 4. Jalankan workflow
 
 ### Otomatis lewat `prompt.md`
 
@@ -123,7 +164,7 @@ gh workflow run freebuff.yml -f with_emulator=true
 gh run watch
 ```
 
-## 4. Hasil: dua artifact
+## 5. Hasil: dua artifact
 
 Setiap run mengunggah dua artifact (nama memakai commit + run attempt):
 
@@ -135,7 +176,7 @@ Setiap run mengunggah dua artifact (nama memakai commit + run attempt):
 `ai-response-recap.txt` berisi hasil akhir agent, jumlah attempt, dan status
 terakhir. Job `verify` juga menulis ringkasan ke job summary.
 
-## 5. Cara kerja retry & resume
+## 6. Cara kerja retry & resume
 
 `.github/scripts/run-freebuff-with-recovery.sh`:
 
@@ -165,7 +206,7 @@ Knob di blok `env:` workflow / script:
 | `FREEBUFF_CLI_VERSION` | `latest` | versi npm package `freebuff` |
 | `FREEBUFF_CONFIG_DIR` | `$FREEBUFF_HOME` | folder config CLI (absolut) |
 
-## 6. Keamanan
+## 7. Keamanan
 
 - Jangan commit `credentials.json` atau token ke repo.
 - Cache sesi hanya menyimpan `projects/` dan `recovery-checkpoint/`; file
@@ -173,7 +214,7 @@ Knob di blok `env:` workflow / script:
 - Token di workflow di-mask dengan `::add-mask::` sebelum dipakai.
 - Script upload mengirim token lewat stdin, bukan argumen CLI.
 
-## 7. Batasan penting
+## 8. Batasan penting
 
 - **Belum ada mode headless.** CLI freebuff masih TUI interaktif; `--print`,
   `--json`, dan `--acp` belum tersedia di rilis npm. Workflow memakai tmux
@@ -188,7 +229,7 @@ Knob di blok `env:` workflow / script:
 - **Trust repo.** Workflow memakai `--trust-agents`, jadi agent memuat
   `.agents` dan `mcp.json` dari repo. Hanya jalankan pada repo yang kamu percaya.
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Gejala | Penyebab / solusi |
 | --- | --- |
@@ -197,4 +238,5 @@ Knob di blok `env:` workflow / script:
 | `repo tidak diketahui` | Jalankan dari folder repo, set `GITHUB_REPOSITORY`, atau pakai `--repo owner/name`. |
 | `gh secret set gagal` | `gh auth login` belum dilakukan, atau akun tidak punya akses admin ke repo. |
 | `freebuff TUI did not start` | Cek artifact `freebuff-recovery-*`; biasanya token salah/kedaluwarsa atau install CLI gagal. |
+| Model tidak berubah | Pastikan `freebuffModel` memakai id kanonik dan tidak superseded; CLI mengabaikan id yang tidak dikenal dan kembali ke default. |
 | Attempt timeout | Agent belum membuat `.freebuff-ci-done`; lihat log attempt. Naikkan `FREEBUFF_ATTEMPT_TIMEOUT_MINUTES` bila tugas memang panjang. |

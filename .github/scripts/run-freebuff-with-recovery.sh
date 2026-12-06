@@ -93,6 +93,17 @@ try {
 } catch {}
 NODE
 
+# --- Konfigurasi model -----------------------------------------------------
+# settings.json opsional: model default, reasoning effort, mode, dan ads.
+# Salin ke config dir supaya TUI memakai pilihan repo ini, bukan default CLI.
+settings_source="${FREEBUFF_SETTINGS_FILE:-.github/freebuff/settings.json}"
+if [[ -f "$settings_source" ]]; then
+  cp "$settings_source" "$config_dir/settings.json"
+  echo "Memakai konfigurasi freebuff dari $settings_source"
+else
+  echo "::warning::Config freebuff tidak ditemukan di $settings_source; memakai default CLI."
+fi
+
 export FREEBUFF_CONFIG_DIR="$config_dir"
 # Fallback: CLI juga menerima token lewat env CODEBUFF_API_KEY di lingkungan CI.
 export CODEBUFF_API_KEY="$FREEBUFF_TOKEN"
