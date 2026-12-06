@@ -338,23 +338,23 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          if [[ -z "${AGENTROUTER_API_KEY:-}" ]]; then
-            echo "::error::AGENTROUTER_API_KEY secret is required (model_provider env_key)."
+          if [[ -z "${XINGCHIAPI_API_KEY:-}" ]]; then
+            echo "::error::XINGCHIAPI_API_KEY secret is required (model_provider env_key)."
             exit 1
           fi
 
           mkdir -p "$CODEX_HOME"
 
           cat > "$CODEX_HOME/config.toml" <<'EOF'
-          model = "deepseek-v4.1-flash"
+          model = "gpt-6.1-sol"
           model_reasoning_effort = "medium"
           model_provider = "agentrouter"
 
           [model_providers.agentrouter]
           name = "AgentRouter"
-          base_url = "https://rocckyai.rockyyrec.workers.dev/v1"
+          base_url = "https://api.xingchiapi.com/v1"
           wire_api = "responses"
-          env_key = "AGENTROUTER_API_KEY"
+          env_key = "XINGCHIAPI_API_KEY"
           request_max_retries = 6
           stream_max_retries = 10
           stream_idle_timeout_ms = 300000
