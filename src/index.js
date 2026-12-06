@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+/**
+ * CLI scrape-agent
+ *
+ *   node src/index.js --list
+ *   node src/index.js example-com
+ *   node src/index.js youtube-toolkit --input "https://youtu.be/xxxx" --quality 720
+ *   node src/index.js youtube-toolkit --input "https://youtu.be/xxxx" --download out/video.mp4
+ *   node src/index.js --all --json --out out/hasil.json
+ */
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+
+import { loadScrapers, findScraper } from './core/registry.js';
+import { fetchTarget } from './core/fetcher.js';
+import { scrapeFailure } from './core/result.js';
+import * as browser from './core/browser.js';
+import * as adb from './core/adb.js';
+
+const HELP = `scrape-agent — toolkit scraping website & aplikasi Android
+
+Pemakaian:
+  node src/index.js --list                     Tampilkan semua scraper
+  node src/index.js <nama> [opsi]              Jalankan satu scraper
+  node src/index.js --all [opsi]               Jalankan semua scraper
+
+Opsi:
+  -j, --json              Cetak hasil sebagai JSON
+  -o, --out <file>        Simpan hasil ke file (JSON)
+  -i, --input <value>     Input scraper (URL target, kata kunci, dsb.)
+      --quality <q>       Kualitas media untuk scraper yang mendukung
+      --download <file>   Unduh berkas hasil ke path ini
+      --timeout <ms>      Timeout request, default 30000
+      --serial <id>       Serial adb untuk scraper android
+  -h, --help              Tampilkan bantuan ini
+`;
+
+async function main(argv) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      list: { type: 'boolean', short: 'l', default: false },
+      all: { type: 'boolean', short: 'a', default: false },
+      json: { type: 'boolean', short: 'j', default: false },
+      out: { type: 'string', short: 'o' },
+      input: { type: 'string', short: 'i' },
+      quality: { type: 'string' },
+      download: { type: 'string' },
+      timeout: { type: 'string' },
+      serial: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+  });
+
+  if (values.help || (positionals.length === 0 && !values.all && !values.list)) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+
+  const scrapers = await loadScrapers();
+
+  if (values.list) {
+    if (scrapers.length === 0) {
+      process.stdout.write('Belum ada scraper di src/sites/\n');
+      return 0;
+    }
+    for (const scraper of scrapers) {
+      process.stdout.write(`${scraper.name.padEnd(24)} ${scraper.kind.padEnd(8)} ${scraper.target}\n`);
+    }
+    return 0;
+  }
+
+  const selected = values.all
+    ? scrapers
+    : positionals.map((name) => {
+        const found = findScraper(scrapers, name);
+        if (!found) throw new Error(`Scraper "${name}" tidak ditemukan. Cek --list.`);
+        return found;
+      });
+
+  if (selected.length === 0) {
+    process.stdout.write('Tidak ada scraper yang dijalankan.\n');
+    return 1;
+  }
+
+  const timeoutMs = values.timeout ? Number(values.timeout) : undefined;
+  const ctx = {
+    input: values.input,
+    options: values,
+    downloadPath: values.download,
+    serial: values.serial,
+    fetchTarget: (url, options = {}) => fetchTarget(url, { timeoutMs, ...options }),
+    ...browser,
+    ...adb,
+  };
+
+  const results = [];
+  let failures = 0;
+
+  for (const scraper of selected) {
+    const started = Date.now();
+    try {
+      const payload = await scraper.run(ctx);
+      results.push({ name: scraper.name, kind: scraper.kind, ok: true, tookMs: Date.now() - started, data: payload });
+      process.stderr.write(`[ok] ${scraper.name} (${Date.now() - started}ms)\n`);
+    } catch (error) {
+      failures += 1;
+      results.push({
+        name: scraper.name,
+        kind: scraper.kind,
+        ok: false,
+        tookMs: Date.now() - started,
+        data: scrapeFailure(error, scraper.name),
+      });
+      process.stderr.write(`[fail] ${scraper.name}: ${error?.message ?? error}\n`);
+    }
+  }
+
+  const payload = results.length === 1 ? results[0] : { results };
+  process.stdout.write(`${JSON.stringify(payload, null, values.json ? 2 : 2)}\n`);
+
+  if (values.out) {
+    const outPath = path.resolve(values.out);
+    await mkdir(path.dirname(outPath), { recursive: true });
+    await writeFile(outPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    process.stderr.write(`Hasil disimpan: ${outPath}\n`);
+  }
+
+  return failures === 0 ? 0 : 1;
+}
+
+main(process.argv.slice(2))
+  .then((code) => process.exit(code ?? 0))
+  .catch((error) => {
+    process.stderr.write(`Error: ${error?.message ?? error}\n`);
+    process.exit(1);
+  });
+
+export { main };

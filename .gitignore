@@ -1,0 +1,33 @@
+node_modules/
+npm-debug.log*
+.npm/
+dist/
+build/
+coverage/
+
+# output scraping
+out/
+output/
+data/
+*.jsonl
+*.ndjson
+*.sqlite
+*.db
+
+# artefak scraping Android
+*.apk
+*.apks
+*.xapk
+*.aab
+*.png
+*.jpg
+dump/
+screens/
+
+# lokal
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+.avd/
