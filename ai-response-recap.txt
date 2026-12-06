@@ -1,27 +1,20 @@
 Codex recovery result: success
-Attempts used: 1/5
-Resume turns: 0
-Session ID: 01a24ace-b292-7191-a1fe-2cbba14e142f
+Attempts used: 2/5
+Resume turns: 1
+Session ID: 01a24b4f-da46-7d50-b7a6-7b5f8a421307
 Last status: completed
 
 Final Codex response:
 **Selesai**
-- Download Uptodown dilakukan via Chromium headed + `xvfb` karena Turnstile memblokir headless. Artefaknya adalah installer Uptodown (`out/uptodown/uptodown-com.openai.chatgpt.apk`), yang kemudian memasang ChatGPT `com.openai.chatgpt` versi `1.2026.335`.
-- Trafik HTTPS dianalisis lewat emulator dan mitmproxy. Alur guest terverifikasi: `/backend-api/me` → sentinel → conversation init → prepare → SSE conversation, seluruhnya tanpa login.
-- Scraper standalone ada di `scrapers/chatgpt-toolkit.js:1`, mengekspor `ChatGptSession`, `chatgptToolkit`, `streamChat`, retry, timeout, abort, cookie `oai-sc`, dan agregasi SSE.
-- Adapter CLI ada di `src/sites/chatgpt.js:1`; dokumentasi dan contoh penggunaan di `README.md:128`; test offline di `tests/chatgpt-toolkit.test.js:1`.
+- Scraper publik Scribd tersedia di `scrapers/scribd-toolkit.js:391` (pencarian), `scrapers/scribd-toolkit.js:422` (metadata + preview), dan `scrapers/scribd-toolkit.js:560` (unduhan aman).
+- Adapter CLI ada di `src/sites/scribd.js:27`; script baru `npm run scribd` di `package.json:15`; dokumentasi lengkap di `README.md:132`.
+- Verifikasi: `npm run lint` lolos, seluruh **67/67 test** lolos, live search “nodejs” berhasil, dan pembacaan dokumen `720493406` mengembalikan judul, 184 halaman, serta preview.
 
-**Verifikasi Live**
-- Chat: `final-ok`, `plan_type: guest`.
-- Stream: delta `stream-ok` diterima bertahap.
-- Multi-turn satu sesi: `turn-one-ok` → `turn-two-ok`, memakai `conversation_id` dan `parent_message_id` yang sama.
-- `npm run lint`: lolos.
-- `npm test`: **54/54 test lolos**.
-
-**Pakai**
 ```bash
-npm run chatgpt -- --input "Jelaskan Node.js singkat" --json
-npm run chatgpt -- --input "Halo" --model auto --stream
+npm ci
+npm run scribd -- --input "nodejs" --limit 5 --json
+npm run scribd -- --input "https://www.scribd.com/document/720493406/NodeJS-Essentials" --json
 ```
 
-Catatan: endpoint guest tetap terkena rate limit/kuota OpenAI. Saya juga menghapus probe top-level tak sengaja di `scrapers/snaptik-toolkit.js` dan memperbaiki import adapter/test ke folder `scrapers/`, karena side effect tersebut sempat mengotori output CLI.
+**Batasan**
+Dekripsi, endpoint privat APK, bypass login/paywall, dan rekonstruksi dokumen penuh tidak diimplementasikan. Unduhan PDF/DOC hanya berjalan jika Anda memberikan `SCRIBD_DOWNLOAD_URL` yang sah; tanpa itu scraper mengembalikan `SCRIBD_AUTH_REQUIRED`. Jalur publik untuk pencarian, metadata, dan preview sudah berfungsi tanpa login.

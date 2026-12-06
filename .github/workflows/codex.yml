@@ -51,7 +51,7 @@ jobs:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_HEADLESS: "1"
-      ENABLE_ANDROID_EMULATOR: ${{ github.event_name == 'workflow_dispatch' && (inputs.with_emulator || inputs.test_emulator_only) && '1' || '0' }}
+      ENABLE_ANDROID_EMULATOR: ${{ github.event_name == 'push' && '1' || (inputs.with_emulator || inputs.test_emulator_only) && '1' || '0' }}
 
     steps:
       - name: Initialize runner temp paths
