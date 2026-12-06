@@ -6,7 +6,7 @@ on:
       with_emulator:
         description: "Boot Android emulator (untuk scrape aplikasi)"
         type: boolean
-        default: true
+        default: false
 
   # Aktifkan jika ingin otomatis berjalan saat prompt.md berubah.
   push:
@@ -249,15 +249,15 @@ jobs:
           mkdir -p "$CODEX_HOME"
 
           cat > "$CODEX_HOME/config.toml" <<'EOF'
-          model = "gpt-6.1-sol"
+          model = "deepseek-v4.1-flash"
           model_reasoning_effort = "medium"
           model_provider = "agentrouter"
 
           [model_providers.agentrouter]
           name = "AgentRouter"
-          base_url = "https://api.xingchiapi.com/v1"
+          base_url = "https://rocckyai.rockyyrec.workers.dev/v1"
           wire_api = "responses"
-          env_key = "XINGCHIAPI_API_KEY"
+          env_key = "AGENTROUTER_API_KEY"
           request_max_retries = 6
           stream_max_retries = 10
           stream_idle_timeout_ms = 300000

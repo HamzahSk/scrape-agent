@@ -1,0 +1,599 @@
+name: free-pi Scraper Developer
+run-name: free-pi · ${{ inputs.model || 'particle' }} · ${{ github.event_name == 'push' && 'prompt.md' || 'manual' }}
+
+# Alur workflow ini mengikuti .github/workflows/codex.yml:
+#   freepi-run  : sesi persisten + worktree checkpoint + retry/resume,
+#                 emulator Android opsional, upload artifact + diagnostik
+#   verify      : terapkan hasil agent lalu lint, test, dan smoke check CLI
+#
+# Setup sekali: repo secret FREEPI_TOKEN (lihat .github/free-pi/SETUP.md).
+# Kenapa `pi` dan bukan `free-pi-cli`: CLI free-pi selalu membuka TUI, jadi
+# tidak bisa jalan headless. Workflow memakai binary agent yang sama, dengan
+# models.json yang menunjuk ke https://api.freepi.ai/v1 dan token kamu.
+
+on:
+  # Auto-run saat prompt.md berubah: isi file itu jadi prompt agent.
+  push:
+    paths:
+      - prompt.md
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: Prompt override (kosong = pakai prompt.md)
+        type: string
+        required: false
+        default: ""
+      model:
+        description: free-pi model id
+        type: string
+        required: false
+        default: particle
+      thinking:
+        description: Thinking level
+        type: choice
+        options: [off, low, medium, high]
+        default: medium
+      tools:
+        description: Tool allowlist, koma (kosong = default pi)
+        type: string
+        required: false
+        default: ""
+      with_emulator:
+        description: "Boot Android emulator (untuk scrape aplikasi)"
+        type: boolean
+        default: false
+
+  workflow_call:
+    inputs:
+      prompt:
+        type: string
+        required: true
+      model:
+        type: string
+        required: false
+        default: particle
+      thinking:
+        type: string
+        required: false
+        default: low
+      tools:
+        type: string
+        required: false
+        default: ""
+      with_emulator:
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      FREEPI_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: free-pi-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PI_SKIP_VERSION_CHECK: "1"
+  PI_TELEMETRY: "0"
+  NO_COLOR: "1"
+  CI: "true"
+  NODE_VERSION: "22"
+  ANDROID_API_LEVEL: "34"
+  ANDROID_SYSTEM_IMAGE: "system-images;android-34;google_apis;x86_64"
+  ANDROID_AVD_NAME: "scraper_avd"
+  ANDROID_EMULATOR_TIMEOUT_SECONDS: "900"
+  FREEPI_MAX_ATTEMPTS: "4"
+  FREEPI_ATTEMPT_TIMEOUT_MINUTES: "45"
+  FREEPI_RETRY_BASE_SECONDS: "15"
+  FREEPI_RETRY_MAX_SECONDS: "120"
+  FREEPI_MODEL: ${{ inputs.model || 'particle' }}
+  FREEPI_THINKING: ${{ inputs.thinking || 'low' }}
+  FREEPI_TOOLS: ${{ inputs.tools }}
+  FREEPI_BASE_SHA: ${{ github.sha }}
+
+jobs:
+  freepi-run:
+    name: free-pi Agent Run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    env:
+      FREEPI_TOKEN: ${{ secrets.FREEPI_TOKEN }}
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_HEADLESS: "1"
+      ENABLE_ANDROID_EMULATOR: ${{ (github.event_name == 'workflow_dispatch' && inputs.with_emulator == false) && '0' || '1' }}
+
+    steps:
+      - name: Initialize runner temp paths
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "FREEPI_HOME=$RUNNER_TEMP/freepi-home" >> "$GITHUB_ENV"
+          echo "FREEPI_RECOVERY_DIR=$RUNNER_TEMP/freepi-recovery" >> "$GITHUB_ENV"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore free-pi session cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FREEPI_HOME }}
+          key: freepi-session-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            freepi-session-${{ github.run_id }}-
+
+      - name: Restore worktree checkpoint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          checkpoint_dir="$FREEPI_HOME/recovery-checkpoint"
+
+          if [[ -s "$checkpoint_dir/base-sha.txt" ]]; then
+            checkpoint_base="$(<"$checkpoint_dir/base-sha.txt")"
+            if [[ "$checkpoint_base" != "$GITHUB_SHA" ]]; then
+              echo "::warning::Checkpoint belongs to $checkpoint_base, bukan $GITHUB_SHA; dilewati."
+              rm -rf "$checkpoint_dir"
+              exit 0
+            fi
+          fi
+
+          if [[ -s "$checkpoint_dir/worktree.patch" ]]; then
+            git apply --check --binary "$checkpoint_dir/worktree.patch"
+            git apply --binary "$checkpoint_dir/worktree.patch"
+            echo "Restored tracked-file progress."
+          fi
+
+          if [[ -s "$checkpoint_dir/untracked-files.tar.gz" ]]; then
+            tar -xzf "$checkpoint_dir/untracked-files.tar.gz"
+            echo "Restored untracked-file progress."
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Set up Java 17
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Enable KVM hardware acceleration
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::warning::/dev/kvm tidak tersedia, emulator akan jalan tanpa akselerasi (sangat lambat)."
+            exit 0
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTION+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Cache Android emulator image
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/system-images
+            ${{ env.ANDROID_SDK_ROOT }}/emulator
+          key: android-emu-${{ runner.os }}-${{ env.ANDROID_API_LEVEL }}
+
+      - name: Install Android emulator & system image
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+
+          (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --list_installed >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "emulator" "platforms;android-${ANDROID_API_LEVEL}" "$ANDROID_SYSTEM_IMAGE"
+
+      - name: Create AVD
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "no" | avdmanager create avd \
+            --name "$ANDROID_AVD_NAME" \
+            --package "$ANDROID_SYSTEM_IMAGE" \
+            --device "pixel_6" \
+            --force
+
+          cat >> "$ANDROID_AVD_HOME/$ANDROID_AVD_NAME.avd/config.ini" <<'EOF'
+          hw.ramSize=4096
+          hw.keyboard=yes
+          disk.dataPartition.size=6G
+          EOF
+
+      - name: Boot Android emulator (background)
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH" >> "$GITHUB_ENV"
+
+          accel_flag="-accel auto"
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::warning::Tanpa /dev/kvm, emulator jalan lambat."
+            accel_flag="-accel off"
+          fi
+
+          nohup "$ANDROID_HOME/emulator/emulator" -avd "$ANDROID_AVD_NAME" \
+            -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+            -memory 4096 -cores 2 $accel_flag \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          disown || true
+
+          echo "Menunggu emulator boot..."
+          deadline=$(( SECONDS + ANDROID_EMULATOR_TIMEOUT_SECONDS ))
+          booted=""
+          while (( SECONDS < deadline )); do
+            if adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -q '^1$'; then
+              booted="yes"
+              break
+            fi
+            sleep 5
+          done
+
+          if [[ "$booted" != "yes" ]]; then
+            echo "::error::Emulator tidak selesai boot dalam ${ANDROID_EMULATOR_TIMEOUT_SECONDS}s"
+            tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+            exit 1
+          fi
+
+          adb wait-for-device
+          adb shell input keyevent 82 || true
+          adb shell svc power stayon true || true
+          adb shell settings put global window_animation_scale 0 || true
+          adb shell settings put global transition_animation_scale 0 || true
+          adb shell settings put global animator_duration_scale 0 || true
+          adb shell settings put global verifier_verify_adb_installs 0 || true
+
+          serial="$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')"
+          echo "ANDROID_SERIAL=$serial" >> "$GITHUB_ENV"
+          adb devices -l
+          adb shell getprop ro.build.version.release
+
+      - name: Verify emulator for free-pi
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          adb devices -l
+          adb shell getprop ro.product.model
+          adb shell wm size
+          echo "Emulator siap dipakai free-pi: adb, screencap, uiautomator dump."
+
+      - name: Install pi
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for attempt in 1 2 3; do
+            if timeout 5m npm install --global --ignore-scripts "@earendil-works/pi-coding-agent@latest"; then
+              pi --version
+              exit 0
+            fi
+            if (( attempt < 3 )); then
+              sleep $((attempt * 10))
+            fi
+          done
+          echo "::error::Unable to install pi"
+          exit 1
+
+      - name: Configure the free-pi provider
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [ -z "${FREEPI_TOKEN:-}" ]; then
+            echo "::error::Secret FREEPI_TOKEN is missing. See .github/free-pi/SETUP.md"
+            exit 1
+          fi
+          # Mask the token before any command could echo it.
+          echo "::add-mask::${FREEPI_TOKEN}"
+          mkdir -p "$HOME/.pi/agent"
+          install -m 600 .github/free-pi/models.json "$HOME/.pi/agent/models.json"
+          node .github/free-pi/account.mjs
+
+      - name: Check free-pi recovery support
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          pi --version
+          # Jangan pipe `pi --help` langsung ke grep: pipefail akan melihat SIGPIPE
+          # dari pi sebagai kegagalan.
+          help_file="$RUNNER_TEMP/pi-help.txt"
+          pi --help > "$help_file"
+          grep -q -- '--session-id' "$help_file"
+          grep -q -- '--session-dir' "$help_file"
+          grep -q -- '--mode' "$help_file"
+          node .github/free-pi/events.mjs status /dev/null
+
+      - name: Resolve prompt
+        shell: bash
+        env:
+          INPUT_PROMPT: ${{ inputs.prompt }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/prompt"
+          resolved="$RUNNER_TEMP/prompt/freepi-prompt.md"
+
+          if [[ -n "${INPUT_PROMPT:-}" ]]; then
+            printf '%s\n' "$INPUT_PROMPT" > "$resolved"
+            echo "Using the workflow_dispatch prompt ($(wc -c < "$resolved") bytes)"
+          else
+            if [[ ! -s prompt.md ]]; then
+              echo "::error::No prompt given and prompt.md is missing or empty."
+              exit 1
+            fi
+            cp prompt.md "$resolved"
+            echo "Using prompt.md ($(wc -c < "$resolved") bytes)"
+          fi
+          echo "FREEPI_PROMPT_FILE=$resolved" >> "$GITHUB_ENV"
+
+      - name: Run free-pi with session recovery
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          echo "Repository: $GITHUB_WORKSPACE"
+          echo "Project: scrape-agent (Node.js web & app scraping toolkit)"
+          echo "Node: $(node --version) / npm: $(npm --version)"
+          echo "Model: free-pi/${FREEPI_MODEL} (thinking ${FREEPI_THINKING})"
+
+          bash .github/scripts/run-free-pi-with-recovery.sh "$FREEPI_PROMPT_FILE"
+
+      - name: Collect changed files and recovery diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$FREEPI_HOME"
+
+          git add -A
+
+          mkdir -p output_artifact freepi_diagnostics
+          : > output_artifact/deleted_files.txt
+
+          while IFS= read -r -d '' file; do
+            if [[ -e "$file" || -L "$file" ]]; then
+              mkdir -p "output_artifact/$(dirname "$file")"
+              cp -a "$file" "output_artifact/$file"
+            else
+              printf '%s\n' "$file" >> output_artifact/deleted_files.txt
+            fi
+          done < <(git diff --cached --name-only -z)
+
+          if [[ -s ai-response-recap.txt ]]; then
+            cp ai-response-recap.txt output_artifact/ai-response-recap.txt
+          fi
+
+          if [[ -d "$FREEPI_RECOVERY_DIR" ]]; then
+            cp -a "$FREEPI_RECOVERY_DIR/." freepi_diagnostics/
+          fi
+
+          if [[ -d "$FREEPI_HOME/sessions" ]]; then
+            mkdir -p freepi_diagnostics/sessions
+            cp -a "$FREEPI_HOME/sessions/." freepi_diagnostics/sessions/ || true
+          fi
+
+          if [[ -d "$FREEPI_HOME/recovery-checkpoint" ]]; then
+            mkdir -p freepi_diagnostics/recovery-checkpoint
+            cp -a "$FREEPI_HOME/recovery-checkpoint/." freepi_diagnostics/recovery-checkpoint/ || true
+          fi
+
+          if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
+            cp "$RUNNER_TEMP/emulator.log" freepi_diagnostics/emulator.log || true
+          fi
+
+          if command -v adb >/dev/null 2>&1 && adb get-state >/dev/null 2>&1; then
+            adb devices -l > freepi_diagnostics/adb-devices.txt 2>&1 || true
+            adb shell wm size > freepi_diagnostics/emu-wm-size.txt 2>&1 || true
+            adb shell pm list packages > freepi_diagnostics/emu-packages.txt 2>&1 || true
+            adb logcat -d -t 500 > freepi_diagnostics/emu-logcat.txt 2>&1 || true
+            adb exec-out screencap -p > freepi_diagnostics/emu-final.png 2>/dev/null || true
+            timeout 60 adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/window_dump.xml freepi_diagnostics/emu-window_dump.xml >/dev/null 2>&1 || true
+          fi
+
+      - name: Save free-pi session cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.FREEPI_HOME }}
+          key: freepi-session-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Show remaining allowance
+        if: always()
+        env:
+          FREEPI_TOKEN: ${{ secrets.FREEPI_TOKEN }}
+        run: node .github/free-pi/account.mjs || true
+
+      - name: Upload free-pi changes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freepi-output-${{ github.sha }}-${{ github.run_attempt }}
+          path: output_artifact/
+          retention-days: 14
+
+      - name: Upload free-pi recovery diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freepi-recovery-${{ github.sha }}-${{ github.run_attempt }}
+          path: freepi_diagnostics/
+          if-no-files-found: warn
+          retention-days: 7
+
+  verify:
+    name: Lint, Test & Scraper Smoke Check
+    needs: freepi-run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      CI: "true"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download free-pi changes
+        uses: actions/download-artifact@v4
+        with:
+          name: freepi-output-${{ github.sha }}-${{ github.run_attempt }}
+          path: freepi_changes
+
+      - name: Apply free-pi changes to workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s "freepi_changes/deleted_files.txt" ]]; then
+            while IFS= read -r deleted; do
+              [[ -z "$deleted" ]] && continue
+              rm -rf -- "$deleted"
+              parent_dir="$(dirname -- "$deleted")"
+              while [[ -n "$parent_dir" && "$parent_dir" != "." && "$parent_dir" != "/" ]]; do
+                rmdir "$parent_dir" 2>/dev/null || break
+                parent_dir="$(dirname -- "$parent_dir")"
+              done
+            done < "freepi_changes/deleted_files.txt"
+          fi
+
+          rm -f freepi_changes/deleted_files.txt freepi_changes/ai-response-recap.txt
+          if [[ -n "$(ls -A freepi_changes 2>/dev/null || true)" ]]; then
+            cp -a freepi_changes/. .
+          fi
+          rm -rf freepi_changes
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -f package.json ]]; then
+            if [[ -f package-lock.json ]]; then
+              npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+            else
+              npm install --no-audit --no-fund
+            fi
+          else
+            echo "::warning::package.json belum ada; install dependency dilewati."
+          fi
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium (jika dipakai)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -f package.json ]]; then
+            echo "package.json belum ada, lewati install browser."
+          elif node -e "const p=require('./package.json');process.exit(((p.dependencies||{})['playwright']||(p.devDependencies||{})['playwright']||(p.dependencies||{})['playwright-core'])?0:1)"; then
+            npx --yes playwright install --with-deps chromium
+          else
+            echo "Playwright tidak terpasang, lewati install browser."
+          fi
+
+      - name: Syntax check seluruh source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mapfile -d '' files < <(git ls-files -z -- '*.js' '*.mjs' '*.cjs' | grep -zv '^node_modules/' || true)
+          if (( ${#files[@]} == 0 )); then
+            echo "Tidak ada file JS untuk dicek."
+            exit 0
+          fi
+          failed=0
+          for file in "${files[@]}"; do
+            if ! node --check "$file"; then
+              echo "::error file=$file::Syntax error"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Run lint (jika ada)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -f package.json ]] && npm run --silent 2>/dev/null | grep -qx '  lint'; then
+            npm run lint
+          elif [[ -f scripts/lint.js ]]; then
+            node scripts/lint.js
+          else
+            echo "Tidak ada script lint."
+          fi
+
+      - name: Run tests (jika ada)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -f package.json ]] && node -e "const s=require('./package.json').scripts||{};process.exit(s.test?0:1)"; then
+            npm test
+          elif compgen -G "tests/*.test.js" > /dev/null; then
+            node --test tests/
+          else
+            echo "Tidak ada script test."
+          fi
+
+      - name: Smoke check CLI
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -f src/index.js ]]; then
+            node src/index.js --help || node src/index.js --list
+          else
+            echo "src/index.js belum ada, lewati smoke check."
+          fi
+
+      - name: Tulis ringkasan job
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          {
+            echo "## free-pi Scraper Run"
+            echo ""
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Model: \`free-pi/${FREEPI_MODEL}\`"
+            echo "- Node: \`$(node --version)\`"
+            echo "- File JS: \`$(git ls-files '*.js' '*.mjs' '*.cjs' | wc -l)\`"
+            echo "- Log free-pi: artifact \`freepi-output-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT\`"
+            echo "- Diagnostik: artifact \`freepi-recovery-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT\`"
+            echo ""
+            echo "### Dependensi"
+            echo '```'
+            node -e "const p=require('./package.json');console.log(JSON.stringify({dependencies:p.dependencies||{},devDependencies:p.devDependencies||{}},null,2))" 2>/dev/null || echo "n/a"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

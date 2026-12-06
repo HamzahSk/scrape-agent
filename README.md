@@ -30,7 +30,7 @@ src/
     android-settings.js contoh scraper app via adb
 tests/                node --test
 scripts/lint.js       lint tanpa dependency
-prompt.md             instruksi tugas untuk agent Codex
+prompt.md             instruksi tugas untuk agent (Codex atau free-pi)
 ```
 
 ## Perintah lokal
@@ -72,6 +72,25 @@ export default {
 
 Jalankan manual: tab **Actions → Codex Scraper Developer → Run workflow**.
 Secret yang dibutuhkan: `XINGCHIAPI_API_KEY`.
+
+## Workflow free-pi
+
+`.github/workflows/free-pi.yml` memakai alur yang sama, tapi agentnya jalan di atas
+model free-pi (`pi` + endpoint `https://api.freepi.ai/v1`).
+
+1. **freepi-run** — checkout, restore cache sesi + checkpoint worktree, boot emulator
+   Android (push selalu; dispatch hanya bila `with_emulator` dicentang), lalu `prompt.md`
+   dijalankan via `.github/scripts/run-free-pi-with-recovery.sh` (timeout per attempt,
+   retry + resume sesi yang sama, checkpoint tiap attempt).
+   Hasil: artifact `freepi-output-*`, diagnostik `freepi-recovery-*`, dan
+   `ai-response-recap.txt` (status pemulihan + jawaban akhir).
+2. **verify** — Node 22, Playwright Chromium bila dipakai, cek sintaks semua file JS,
+   `scripts/lint.js`, `node --test tests/`, smoke check `node src/index.js --help`.
+   Langkah `npm install`/`npm run lint`/`npm test` otomatis dipakai begitu
+   `package.json` ada.
+
+Jalankan manual: tab **Actions → free-pi Scraper Developer → Run workflow**.
+Secret yang dibutuhkan: `FREEPI_TOKEN`. Detail: `.github/free-pi/SETUP.md`.
 
 ## Aturan
 
