@@ -11,7 +11,7 @@ dan memakai Chromium (Playwright) serta emulator Android (adb + uiautomator) unt
 | Runtime | Node.js 22, ESM (`"type": "module"`) |
 | Web dinamis | Playwright (Chromium) |
 | Web statis / API | `fetch` + cheerio |
-| Scraper standalone | `snaptik-toolkit.js` (Node `fetch` + stream, tanpa Chromium) |
+| Scraper standalone | `snaptik-toolkit.js`, `chatgpt-toolkit.js` (Node `fetch` + stream, tanpa Chromium) |
 | Aplikasi Android | `adb`, `uiautomator dump`, `screencap` |
 | Test | `node --test` |
 | CI | GitHub Actions (`ubuntu-24.04`, KVM untuk emulator) |
@@ -30,11 +30,14 @@ src/
     example-com.js    contoh scraper web
     android-settings.js contoh scraper app via adb
     snaptik.js        adapter registry untuk snaptik-toolkit.js
+    chatgpt.js        adapter registry untuk chatgpt-toolkit.js
 tests/                node --test
 scripts/lint.js       lint tanpa dependency
 prompt.md             instruksi tugas untuk agent (Codex atau free-pi)
-youtube-toolkit.js    scraper YouTube standalone
-snaptik-toolkit.js    scraper TikTok/SnapTik standalone
+scrapers/
+  youtube-toolkit.js  scraper YouTube standalone
+  snaptik-toolkit.js  scraper TikTok/SnapTik standalone
+  chatgpt-toolkit.js  scraper ChatGPT Android anonim standalone
 ```
 
 ## Perintah lokal
@@ -48,6 +51,8 @@ npm start -- example-com --json
 npm start -- android-settings --json --out out/settings.json
 npm start -- snaptik --input "https://vt.tiktok.com/ZSs7YHBNJ/" --json
 npm start -- snaptik --input "https://vt.tiktok.com/ZSs7YHBNJ/" --format audio --download out/audio.mp3
+npm run chatgpt -- --input "Jelaskan Node.js dalam satu paragraf" --json
+npm run chatgpt -- --input "Halo" --model auto --stream
 ```
 
 Scraper baru cukup tambah file di `src/sites/`:
@@ -66,11 +71,11 @@ export default {
 
 ## SnapTik standalone (tanpa Chromium)
 
-`snaptik-toolkit.js` sengaja tidak mengimpor helper repo atau Playwright. Salin satu file
+`scrapers/snaptik-toolkit.js` sengaja tidak mengimpor helper repo atau Playwright. Salin satu file
 tersebut ke project Node.js 22 lain, lalu pakai langsung:
 
 ```js
-import snaptik from './snaptik-toolkit.js';
+import snaptik from './scrapers/snaptik-toolkit.js';
 
 const hasil = await snaptik('https://vt.tiktok.com/ZSs7YHBNJ/', {
   format: 'video', // auto | video | audio | no_watermark_hd | no_watermark | watermark_hd | watermark | slideshow | zip
@@ -119,6 +124,64 @@ Envelope hasil mengikuti pola `youtube-toolkit.js`:
 Opsi `outputPath`/`downloadPath` membuat unduhan streaming ke disk dengan batas ukuran
 (`maxDownloadBytes`, default 1 GiB), timeout, dan pembersihan file parsial bila gagal.
 Tautan SnapTik bersifat sementara; ambil ulang metadata bila tautan sudah kedaluwarsa.
+
+## ChatGPT Android standalone (tanpa login)
+
+`scrapers/chatgpt-toolkit.js` memakai endpoint guest yang dipanggil aplikasi Android
+ChatGPT `1.2026.335`. Tidak ada login, API key, token akun, atau cookie yang disimpan di
+repo; sesi baru membuat identitas guest sendiri dan mempertahankan cookie Cloudflare dari
+respons server.
+
+```js
+import { chatgptToolkit, createChatSession, streamChat } from './scrapers/chatgpt-toolkit.js';
+
+const hasil = await chatgptToolkit('Jelaskan Node.js dalam satu paragraf');
+console.log(hasil.result.text);
+
+const sesi = createChatSession();
+await sesi.chat('Pertanyaan pertama');
+await sesi.chat('Pertanyaan lanjutan'); // memakai conversation_id + parent_message_id
+
+for await (const event of streamChat('Tulis jawaban bertahap')) {
+  if (event.type === 'delta') process.stdout.write(event.text);
+  if (event.type === 'done') console.log('\nSelesai:', event.result.result.message_id);
+}
+```
+
+Alur anonim yang dipakai ke `https://android.chat.openai.com`:
+
+1. `GET /backend-api/me` untuk profil guest dan cookie Cloudflare.
+2. `POST /backend-anon/sentinel/chat-requirements` untuk token guest; respons juga
+   menetapkan cookie `oai-sc` yang wajib dikirim pada request berikutnya.
+3. `POST /backend-anon/conversation/init` (`{}` untuk chat baru, atau `conversation_id`).
+4. `POST /backend-anon/f/conversation/prepare` untuk menyiapkan turn.
+5. `POST /backend-anon/f/conversation` yang mengembalikan SSE `text/event-stream`;
+   delta teks diambil dari patch `/message/content/parts/0`, lalu diakhiri `[DONE]`.
+
+Envelope hasil sama dengan scraper lain:
+
+```json
+{
+  "status": 200,
+  "success": true,
+  "message": "Chat anonim berhasil diproses",
+  "source": "chatgpt-android-anon",
+  "result": {
+    "conversation_id": "conversation-id",
+    "message_id": "assistant-message-id",
+    "parent_message_id": "assistant-message-id",
+    "text": "Jawaban ChatGPT",
+    "model": "auto",
+    "model_slug": "gpt-6",
+    "plan_type": "guest",
+    "streamed": true
+  }
+}
+```
+
+`--stream` menampilkan event delta ke `stderr`, sedangkan JSON hasil akhir tetap ditulis ke
+`stdout` agar bisa dipipe. Endpoint guest tunduk pada rate limit dan kuota OpenAI; scraper
+ini tidak mencoba melewati batas tersebut atau mengakses fitur yang membutuhkan akun.
 
 ## Workflow Codex
 

@@ -8,6 +8,8 @@
  *   node src/index.js youtube-toolkit --input "https://youtu.be/xxxx" --download out/video.mp4
  *   node src/index.js snaptik --input "https://vt.tiktok.com/xxxx" --format video --download out/video.mp4
  *   node src/index.js snaptik --input "https://vt.tiktok.com/xxxx" --audio --download out/audio.mp3
+ *   node src/index.js chatgpt --input "Halo, jelaskan singkat Node.js"
+ *   node src/index.js chatgpt --input "Halo" --model auto --stream
  *   node src/index.js --all --json --out out/hasil.json
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -36,6 +38,9 @@ Opsi:
       --audio             Pintasan untuk --format audio
       --download <file>   Unduh berkas hasil ke path ini
       --timeout <ms>      Timeout request, default 30000
+      --stream-timeout <ms> Timeout stream ChatGPT, default 180000
+      --model <slug>      Model ChatGPT, default auto
+      --stream            Tampilkan delta streaming ke stderr
       --serial <id>       Serial adb untuk scraper android
   -h, --help              Tampilkan bantuan ini
 `;
@@ -55,6 +60,9 @@ async function main(argv) {
       audio: { type: 'boolean', default: false },
       download: { type: 'string' },
       timeout: { type: 'string' },
+      'stream-timeout': { type: 'string' },
+      model: { type: 'string' },
+      stream: { type: 'boolean', default: false },
       serial: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -92,9 +100,16 @@ async function main(argv) {
   }
 
   const timeoutMs = values.timeout ? Number(values.timeout) : undefined;
+  const options = {
+    ...values,
+    streamTimeout: values['stream-timeout'],
+    onDelta: values.stream
+      ? (event) => process.stderr.write(`[delta] ${JSON.stringify(event)}\n`)
+      : undefined,
+  };
   const ctx = {
     input: values.input,
-    options: values,
+    options,
     downloadPath: values.download,
     serial: values.serial,
     fetchTarget: (url, options = {}) => fetchTarget(url, { timeoutMs, ...options }),

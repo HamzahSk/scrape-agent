@@ -773,8 +773,6 @@ export async function snaptikToolkit(videoUrl, options = {}) {
    };
 }
 
-const res = await snaptikToolkit("https://vt.tiktok.com/ZSs7twf31/")
-console.log(res)
 export { snaptikToolkit as snaptik };
 export { snaptikToolkit as snaptikDownloader };
 

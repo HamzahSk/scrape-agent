@@ -11,7 +11,7 @@ import snaptikToolkit, {
    fileNameFor,
    normalizeFormat,
    validateTiktokUrl,
-} from '../snaptik-toolkit.js';
+} from '../scrapers/snaptik-toolkit.js';
 import snaptik from '../src/sites/snaptik.js';
 
 const SHORT_URL = 'https://vt.tiktok.com/ZSs7YHBNJ/';

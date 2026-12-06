@@ -3,7 +3,7 @@
  * Logika inti sengaja tidak diduplikasi supaya satu file tetap bisa dipakai
  * langsung di project lain tanpa Chromium maupun helper repo ini.
  */
-import { SnaptikError, snaptikToolkit } from '../../snaptik-toolkit.js';
+import { SnaptikError, snaptikToolkit } from '../../scrapers/snaptik-toolkit.js';
 
 const TOOL_URL = 'https://snaptik.fi/id/download-tiktok-video';
 

@@ -1,44 +1,27 @@
 Codex recovery result: success
-Attempts used: 2/5
-Resume turns: 1
-Session ID: 01a24a92-471b-7121-b56b-315cce45ae47
+Attempts used: 1/5
+Resume turns: 0
+Session ID: 01a24ace-b292-7191-a1fe-2cbba14e142f
 Last status: completed
 
 Final Codex response:
 **Selesai**
-Scraper SnapTik berdiri sendiri sudah dibuat di `snaptik-toolkit.js:1`. File tersebut hanya memakai modul bawaan Node.js (`fetch` + stream), tanpa Chromium/Playwright.
+- Download Uptodown dilakukan via Chromium headed + `xvfb` karena Turnstile memblokir headless. Artefaknya adalah installer Uptodown (`out/uptodown/uptodown-com.openai.chatgpt.apk`), yang kemudian memasang ChatGPT `com.openai.chatgpt` versi `1.2026.335`.
+- Trafik HTTPS dianalisis lewat emulator dan mitmproxy. Alur guest terverifikasi: `/backend-api/me` → sentinel → conversation init → prepare → SSE conversation, seluruhnya tanpa login.
+- Scraper standalone ada di `scrapers/chatgpt-toolkit.js:1`, mengekspor `ChatGptSession`, `chatgptToolkit`, `streamChat`, retry, timeout, abort, cookie `oai-sc`, dan agregasi SSE.
+- Adapter CLI ada di `src/sites/chatgpt.js:1`; dokumentasi dan contoh penggunaan di `README.md:128`; test offline di `tests/chatgpt-toolkit.test.js:1`.
 
-Analisis DevTools menemukan alur aktual:
-- `POST https://snaptik.fi/api/tiktok` dengan body `{ "url": "<URL TikTok>" }`
-- Respons berisi metadata serta tautan `no_watermark`, `watermark`, `mp3`, dan HD bila tersedia
-- Media diunduh langsung dari `f2.snaptik.fit/tiktok/download?key=...`
-- URL pendek `vt.tiktok.com` di-resolve untuk mendapatkan `video_id` kanonik
+**Verifikasi Live**
+- Chat: `final-ok`, `plan_type: guest`.
+- Stream: delta `stream-ok` diterima bertahap.
+- Multi-turn satu sesi: `turn-one-ok` → `turn-two-ok`, memakai `conversation_id` dan `parent_message_id` yang sama.
+- `npm run lint`: lolos.
+- `npm test`: **54/54 test lolos**.
 
-**Fitur**
-- Video tanpa watermark, dengan watermark, HD bila tersedia
-- Audio MP3
-- Dukungan slideshow/ZIP/foto dari respons SnapTik
-- Metadata lengkap: author, statistik, durasi, thumbnail, audio, video ID
-- Retry, timeout, AbortSignal, validasi URL, batas ukuran unduhan, streaming ke disk, dan pembersihan file parsial
-- Envelope hasil mengikuti pola `youtube-toolkit.js`
-- Adapter CLI tersedia di `src/sites/snaptik.js:1` dan `src/index.js:32`
-
-**Verifikasi**
-- `npm ci` berhasil
-- `npm run lint`: 28 file JS bersih
-- `npm test`: 49 tes lolos
-- Uji live berhasil untuk video ID `7623277464097246471`
-- Video: `out/snaptik-video.mp4` — 3.762.143 byte, MP4 valid
-- Audio: `out/snaptik-audio.mp3` — 946.182 byte, MPEG layer III valid
-- Hasil JSON tersedia di `out/snaptik-video-result.json` dan `out/snaptik-audio-result.json`
-
-Pemakaian langsung:
-
+**Pakai**
 ```bash
-node src/index.js snaptik \
-  --input "https://vt.tiktok.com/ZSs7YHBNJ/" \
-  --format audio \
-  --download out/audio.mp3
+npm run chatgpt -- --input "Jelaskan Node.js singkat" --json
+npm run chatgpt -- --input "Halo" --model auto --stream
 ```
 
-Dokumentasi endpoint, format, dan contoh output ditambahkan di `README.md:45`. Tautan media SnapTik bersifat sementara, jadi metadata perlu diambil ulang jika tautan sudah kedaluwarsa.
+Catatan: endpoint guest tetap terkena rate limit/kuota OpenAI. Saya juga menghapus probe top-level tak sengaja di `scrapers/snaptik-toolkit.js` dan memperbaiki import adapter/test ke folder `scrapers/`, karena side effect tersebut sempat mengotori output CLI.
