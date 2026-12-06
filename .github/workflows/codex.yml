@@ -45,7 +45,6 @@ jobs:
       CODEX_BASE_SHA: ${{ github.sha }}
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_AVD_HOME: ${{ runner.temp }}/avd
       ANDROID_HEADLESS: "1"
       ENABLE_ANDROID_EMULATOR: ${{ (github.event_name == 'workflow_dispatch' && inputs.with_emulator == false) && '0' || '1' }}
 
@@ -146,6 +145,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
 
           mkdir -p "$ANDROID_AVD_HOME"
           echo "no" | avdmanager create avd \

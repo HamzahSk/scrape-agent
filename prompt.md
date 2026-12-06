@@ -12,4 +12,4 @@ Pastika fiturnya lengkap, lakukan analisis network devtools untuk hasil yang aku
 Hasil akhirnya diharapkan mempunyai struktur yang seperti file youtube-toolkit.js
 
 
-Sesuai kan ulang project agar hasilnya bisa sesuai dengan yang di inginkan 
+Sesuai kan ulang project agar hasilnya bisa sesuai dengan yang di inginkan
