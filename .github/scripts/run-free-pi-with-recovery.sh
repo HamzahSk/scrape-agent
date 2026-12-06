@@ -22,6 +22,7 @@ retry_max_seconds="${FREEPI_RETRY_MAX_SECONDS:-120}"
 model="${FREEPI_MODEL:-particle}"
 thinking="${FREEPI_THINKING:-low}"
 tools="${FREEPI_TOOLS:-}"
+approve="${FREEPI_APPROVE:-0}"
 recap_file="${FREEPI_RECAP_FILE:-ai-response-recap.txt}"
 state_dir="${FREEPI_RECOVERY_DIR:-${RUNNER_TEMP:-/tmp}/freepi-recovery}"
 run_label="${GITHUB_RUN_ATTEMPT:-local}"
@@ -216,10 +217,16 @@ for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
     --mode json
     --model "free-pi/${model}"
     --thinking "$thinking"
-    --no-approve
     --session-dir "$FREEPI_HOME/sessions"
     --session-id "$session_id"
   )
+  # FREEPI_APPROVE=1 memuat AGENTS.md, skill, dan extension dari repo
+  # (agent.approveProject di .github/free-pi/config.json). Default: tidak dimuat.
+  if [[ "$approve" == "1" ]]; then
+    pi_args+=(--approve)
+  else
+    pi_args+=(--no-approve)
+  fi
   if [[ -n "$tools" ]]; then
     pi_args+=(--tools "$tools")
   fi

@@ -7,7 +7,7 @@
       "api": "openai-completions",
       "apiKey": "$FREEPI_TOKEN",
       "headers": {
-        "x-client-version": "0.6.28",
+        "x-client-version": "0.6.30",
         "x-ad-context": "none"
       },
       "models": [
@@ -57,6 +57,25 @@
             "text"
           ],
           "contextWindow": 420000,
+          "maxTokens": 32768,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "compat": {
+            "supportsDeveloperRole": false
+          }
+        },
+        {
+          "id": "amazon-ergo-1.0",
+          "name": "Amazon Ergo · ~5.8x usage",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 262144,
           "maxTokens": 32768,
           "cost": {
             "input": 0,
@@ -147,6 +166,25 @@
         {
           "id": "gemini-4-neon",
           "name": "Gemini 4 Neon · ~29x usage",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 262144,
+          "maxTokens": 32768,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "compat": {
+            "supportsDeveloperRole": false
+          }
+        },
+        {
+          "id": "glm-5.4",
+          "name": "GLM 5.4 · ~12x usage",
           "reasoning": true,
           "input": [
             "text"
@@ -354,6 +392,25 @@
           }
         },
         {
+          "id": "qwen4-35b-a3b",
+          "name": "✨ Qwen 4 35B A3B · ~0.4x usage",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 262144,
+          "maxTokens": 32768,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "compat": {
+            "supportsDeveloperRole": false
+          }
+        },
+        {
           "id": "solar-mini-4",
           "name": "Solar Mini 4 · ~0.4x usage",
           "reasoning": true,
@@ -390,6 +447,25 @@
           "compat": {
             "supportsDeveloperRole": false
           }
+        },
+        {
+          "id": "ultra-ultra-fast-credits",
+          "name": "Ultra Ultra Fast (credits) · ~8.5x usage",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 262144,
+          "maxTokens": 32768,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "compat": {
+            "supportsDeveloperRole": false
+          }
         }
       ]
     },
@@ -399,7 +475,7 @@
       "api": "openai-completions",
       "apiKey": "$FREEPI_TOKEN",
       "headers": {
-        "x-client-version": "0.6.28",
+        "x-client-version": "0.6.30",
         "x-ad-context": "none"
       },
       "models": [
