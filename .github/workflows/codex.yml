@@ -149,8 +149,11 @@ jobs:
           (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager --install "platform-tools" "emulator" "platforms;android-${ANDROID_API_LEVEL}" "$ANDROID_SYSTEM_IMAGE"
 
-          emulator -version > "$RUNNER_TEMP/emulator-version.txt" 2>&1 || true
-          sed -n '1p' "$RUNNER_TEMP/emulator-version.txt"
+          {
+            sdkmanager --list_installed 2>/dev/null \
+              | grep -E 'emulator|platform-tools|system-images' || true
+          } > "$RUNNER_TEMP/emulator-packages.txt"
+          cat "$RUNNER_TEMP/emulator-packages.txt"
 
           if ! emulator -accel-check > "$RUNNER_TEMP/emulator-accel-check.txt" 2>&1; then
             cat "$RUNNER_TEMP/emulator-accel-check.txt" || true
@@ -397,7 +400,7 @@ jobs:
           if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
             tail -n 500 "$RUNNER_TEMP/emulator.log" > codex_diagnostics/emulator.log || true
           fi
-          cp "$RUNNER_TEMP/emulator-version.txt" codex_diagnostics/emulator-version.txt 2>/dev/null || true
+          cp "$RUNNER_TEMP/emulator-packages.txt" codex_diagnostics/emulator-packages.txt 2>/dev/null || true
           cp "$RUNNER_TEMP/emulator-accel-check.txt" codex_diagnostics/emulator-accel-check.txt 2>/dev/null || true
           cp "$RUNNER_TEMP/emulator.pid" codex_diagnostics/emulator.pid 2>/dev/null || true
           cp "$RUNNER_TEMP/emu-smoke.png" codex_diagnostics/emu-smoke.png 2>/dev/null || true
