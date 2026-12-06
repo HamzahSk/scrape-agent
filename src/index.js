@@ -10,6 +10,8 @@
  *   node src/index.js snaptik --input "https://vt.tiktok.com/xxxx" --audio --download out/audio.mp3
  *   node src/index.js chatgpt --input "Halo, jelaskan singkat Node.js"
  *   node src/index.js chatgpt --input "Halo" --model auto --stream
+ *   node src/index.js scribd --input "nodejs" --limit 5
+ *   node src/index.js scribd --input "https://www.scribd.com/document/123/Judul" --json
  *   node src/index.js --all --json --out out/hasil.json
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -41,6 +43,10 @@ Opsi:
       --stream-timeout <ms> Timeout stream ChatGPT, default 180000
       --model <slug>      Model ChatGPT, default auto
       --stream            Tampilkan delta streaming ke stderr
+      --action <mode>     Aksi Scribd: search, read, metadata, download
+      --limit <n>         Jumlah hasil pencarian Scribd, default 10
+      --page <n>          Halaman hasil pencarian Scribd
+      --preview-chars <n> Batas karakter preview dokumen Scribd
       --serial <id>       Serial adb untuk scraper android
   -h, --help              Tampilkan bantuan ini
 `;
@@ -63,6 +69,10 @@ async function main(argv) {
       'stream-timeout': { type: 'string' },
       model: { type: 'string' },
       stream: { type: 'boolean', default: false },
+      action: { type: 'string' },
+      limit: { type: 'string' },
+      page: { type: 'string' },
+      'preview-chars': { type: 'string' },
       serial: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -103,6 +113,7 @@ async function main(argv) {
   const options = {
     ...values,
     streamTimeout: values['stream-timeout'],
+    previewChars: values['preview-chars'],
     onDelta: values.stream
       ? (event) => process.stderr.write(`[delta] ${JSON.stringify(event)}\n`)
       : undefined,

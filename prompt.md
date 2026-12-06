@@ -1,3 +1,6 @@
+perbaiki ulang scraper scribd.
+lakukan decript data, analisis cara decript data, jadi nanti di render document nya gitu, jadi bukan melalui pengunduhan resmi.
+
 Unduh aplikasi ini pake chromium 
 https://com-scribd-app-reader0-docs.id.uptodown.com/android
 
