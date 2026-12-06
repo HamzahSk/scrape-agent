@@ -6,6 +6,8 @@
  *   node src/index.js example-com
  *   node src/index.js youtube-toolkit --input "https://youtu.be/xxxx" --quality 720
  *   node src/index.js youtube-toolkit --input "https://youtu.be/xxxx" --download out/video.mp4
+ *   node src/index.js snaptik --input "https://vt.tiktok.com/xxxx" --format video --download out/video.mp4
+ *   node src/index.js snaptik --input "https://vt.tiktok.com/xxxx" --audio --download out/audio.mp3
  *   node src/index.js --all --json --out out/hasil.json
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -30,6 +32,8 @@ Opsi:
   -o, --out <file>        Simpan hasil ke file (JSON)
   -i, --input <value>     Input scraper (URL target, kata kunci, dsb.)
       --quality <q>       Kualitas media untuk scraper yang mendukung
+      --format <format>   Format media SnapTik: auto, video, audio, no_watermark_hd, dll.
+      --audio             Pintasan untuk --format audio
       --download <file>   Unduh berkas hasil ke path ini
       --timeout <ms>      Timeout request, default 30000
       --serial <id>       Serial adb untuk scraper android
@@ -47,6 +51,8 @@ async function main(argv) {
       out: { type: 'string', short: 'o' },
       input: { type: 'string', short: 'i' },
       quality: { type: 'string' },
+      format: { type: 'string' },
+      audio: { type: 'boolean', default: false },
       download: { type: 'string' },
       timeout: { type: 'string' },
       serial: { type: 'string' },

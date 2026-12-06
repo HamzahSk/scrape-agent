@@ -11,6 +11,7 @@ dan memakai Chromium (Playwright) serta emulator Android (adb + uiautomator) unt
 | Runtime | Node.js 22, ESM (`"type": "module"`) |
 | Web dinamis | Playwright (Chromium) |
 | Web statis / API | `fetch` + cheerio |
+| Scraper standalone | `snaptik-toolkit.js` (Node `fetch` + stream, tanpa Chromium) |
 | Aplikasi Android | `adb`, `uiautomator dump`, `screencap` |
 | Test | `node --test` |
 | CI | GitHub Actions (`ubuntu-24.04`, KVM untuk emulator) |
@@ -28,9 +29,12 @@ src/
   sites/
     example-com.js    contoh scraper web
     android-settings.js contoh scraper app via adb
+    snaptik.js        adapter registry untuk snaptik-toolkit.js
 tests/                node --test
 scripts/lint.js       lint tanpa dependency
 prompt.md             instruksi tugas untuk agent (Codex atau free-pi)
+youtube-toolkit.js    scraper YouTube standalone
+snaptik-toolkit.js    scraper TikTok/SnapTik standalone
 ```
 
 ## Perintah lokal
@@ -42,6 +46,8 @@ npm test
 npm start -- --list
 npm start -- example-com --json
 npm start -- android-settings --json --out out/settings.json
+npm start -- snaptik --input "https://vt.tiktok.com/ZSs7YHBNJ/" --json
+npm start -- snaptik --input "https://vt.tiktok.com/ZSs7YHBNJ/" --format audio --download out/audio.mp3
 ```
 
 Scraper baru cukup tambah file di `src/sites/`:
@@ -57,6 +63,62 @@ export default {
   },
 };
 ```
+
+## SnapTik standalone (tanpa Chromium)
+
+`snaptik-toolkit.js` sengaja tidak mengimpor helper repo atau Playwright. Salin satu file
+tersebut ke project Node.js 22 lain, lalu pakai langsung:
+
+```js
+import snaptik from './snaptik-toolkit.js';
+
+const hasil = await snaptik('https://vt.tiktok.com/ZSs7YHBNJ/', {
+  format: 'video', // auto | video | audio | no_watermark_hd | no_watermark | watermark_hd | watermark | slideshow | zip
+});
+
+console.log(hasil.result.download_url);
+
+await snaptik('https://vt.tiktok.com/ZSs7YHBNJ/', {
+  format: 'audio',
+  outputPath: 'out/tiktok.mp3',
+});
+```
+
+Alur jaringan yang dipakai (hasil inspeksi DevTools/Chrome):
+
+1. `POST https://snaptik.fi/api/tiktok` dengan JSON `{ "url": "<url TikTok>" }`.
+2. Respons berisi metadata (`title`, `author`, `statistics`, `duration`) dan
+   `download_link` berisi `no_watermark_hd`, `no_watermark`, `watermark_hd`,
+   `watermark`, dan `mp3` sesuai yang disediakan SnapTik.
+3. Tautan media mengarah ke `https://f2.snaptik.fit/tiktok/download?key=...` dan
+   mengembalikan `video/mp4`, `audio/mpeg`, atau `application/zip` secara langsung.
+4. URL pendek `vt.tiktok.com`/`vm.tiktok.com` di-resolve lewat redirect HTTP untuk
+   mendapatkan `video_id` kanonik. Kegagalan resolve tidak menggagalkan metadata.
+
+Envelope hasil mengikuti pola `youtube-toolkit.js`:
+
+```json
+{
+  "status": 200,
+  "success": true,
+  "message": "Media TikTok berhasil diproses",
+  "source": "snaptik",
+  "result": {
+    "video_id": "7623277464097246471",
+    "title": "#a7x #avengedsevenfold",
+    "author": { "nickname": "𝕯", "unique_id": "svndradav" },
+    "format": "no_watermark",
+    "file_name": "#a7x #avengedsevenfold-no-watermark.mp4",
+    "download_url": "https://f2.snaptik.fit/tiktok/download?key=...",
+    "available_formats": ["no_watermark", "watermark", "mp3"],
+    "file": { "path": "out/video.mp4", "bytes": 3762143, "content_type": "video/mp4" }
+  }
+}
+```
+
+Opsi `outputPath`/`downloadPath` membuat unduhan streaming ke disk dengan batas ukuran
+(`maxDownloadBytes`, default 1 GiB), timeout, dan pembersihan file parsial bila gagal.
+Tautan SnapTik bersifat sementara; ambil ulang metadata bila tautan sudah kedaluwarsa.
 
 ## Workflow Codex
 
@@ -85,7 +147,7 @@ model free-pi (`pi` + endpoint `https://api.freepi.ai/v1`).
    Hasil: artifact `freepi-output-*`, diagnostik `freepi-recovery-*`, dan
    `ai-response-recap.txt` (status pemulihan + jawaban akhir).
 2. **verify** — Node 22, Playwright Chromium bila dipakai, cek sintaks semua file JS,
-   `scripts/lint.js`, `node --test tests/`, smoke check `node src/index.js --help`.
+   `scripts/lint.js`, `npm test`, smoke check `node src/index.js --help`.
    Langkah `npm install`/`npm run lint`/`npm test` otomatis dipakai begitu
    `package.json` ada.
 

@@ -1,0 +1,44 @@
+Codex recovery result: success
+Attempts used: 2/5
+Resume turns: 1
+Session ID: 01a24a92-471b-7121-b56b-315cce45ae47
+Last status: completed
+
+Final Codex response:
+**Selesai**
+Scraper SnapTik berdiri sendiri sudah dibuat di `snaptik-toolkit.js:1`. File tersebut hanya memakai modul bawaan Node.js (`fetch` + stream), tanpa Chromium/Playwright.
+
+Analisis DevTools menemukan alur aktual:
+- `POST https://snaptik.fi/api/tiktok` dengan body `{ "url": "<URL TikTok>" }`
+- Respons berisi metadata serta tautan `no_watermark`, `watermark`, `mp3`, dan HD bila tersedia
+- Media diunduh langsung dari `f2.snaptik.fit/tiktok/download?key=...`
+- URL pendek `vt.tiktok.com` di-resolve untuk mendapatkan `video_id` kanonik
+
+**Fitur**
+- Video tanpa watermark, dengan watermark, HD bila tersedia
+- Audio MP3
+- Dukungan slideshow/ZIP/foto dari respons SnapTik
+- Metadata lengkap: author, statistik, durasi, thumbnail, audio, video ID
+- Retry, timeout, AbortSignal, validasi URL, batas ukuran unduhan, streaming ke disk, dan pembersihan file parsial
+- Envelope hasil mengikuti pola `youtube-toolkit.js`
+- Adapter CLI tersedia di `src/sites/snaptik.js:1` dan `src/index.js:32`
+
+**Verifikasi**
+- `npm ci` berhasil
+- `npm run lint`: 28 file JS bersih
+- `npm test`: 49 tes lolos
+- Uji live berhasil untuk video ID `7623277464097246471`
+- Video: `out/snaptik-video.mp4` — 3.762.143 byte, MP4 valid
+- Audio: `out/snaptik-audio.mp3` — 946.182 byte, MPEG layer III valid
+- Hasil JSON tersedia di `out/snaptik-video-result.json` dan `out/snaptik-audio-result.json`
+
+Pemakaian langsung:
+
+```bash
+node src/index.js snaptik \
+  --input "https://vt.tiktok.com/ZSs7YHBNJ/" \
+  --format audio \
+  --download out/audio.mp3
+```
+
+Dokumentasi endpoint, format, dan contoh output ditambahkan di `README.md:45`. Tautan media SnapTik bersifat sementara, jadi metadata perlu diambil ulang jika tautan sudah kedaluwarsa.

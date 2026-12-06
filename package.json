@@ -1,0 +1,23 @@
+{
+  "name": "scrape-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Toolkit scraping website dan aplikasi Android berbasis Node.js ESM",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "lint": "node scripts/lint.js",
+    "test": "node --test tests/*.test.js",
+    "snaptik": "node src/index.js snaptik",
+    "youtube-toolkit": "node src/index.js youtube-toolkit"
+  },
+  "dependencies": {
+    "cheerio": "^1.2.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}
