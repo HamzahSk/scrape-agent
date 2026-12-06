@@ -42,11 +42,12 @@ jobs:
 
     env:
       XINGCHIAPI_API_KEY: ${{ secrets.XINGCHIAPI_API_KEY }}
+      AGENTROUTER_API_KEY: ${{ secrets.AGENTROUTER_API_KEY }}
       CODEX_BASE_SHA: ${{ github.sha }}
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_HEADLESS: "1"
-      ENABLE_ANDROID_EMULATOR: ${{ (github.event_name == 'workflow_dispatch' && inputs.with_emulator == false) && '0' || '1' }}
+      ENABLE_ANDROID_EMULATOR: ${{ github.event_name == 'workflow_dispatch' && inputs.with_emulator && '1' || '0' }}
 
     steps:
       - name: Initialize runner temp paths
