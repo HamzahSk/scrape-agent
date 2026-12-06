@@ -1,0 +1,626 @@
+name: Freebuff Scraper Developer
+
+on:
+  workflow_dispatch:
+    inputs:
+      with_emulator:
+        description: "Boot Android emulator (untuk scrape aplikasi)"
+        type: boolean
+        default: false
+      test_emulator_only:
+        description: "Hanya boot & verifikasi emulator (lewati Freebuff)"
+        type: boolean
+        default: false
+
+  # Aktifkan jika ingin otomatis berjalan saat prompt.md berubah.
+  push:
+    branches:
+      - main
+    paths:
+      - "prompt.md"
+
+concurrency:
+  group: freebuff-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FREEBUFF_CLI_VERSION: "latest"
+  FREEBUFF_MAX_ATTEMPTS: "4"
+  FREEBUFF_ATTEMPT_TIMEOUT_MINUTES: "45"
+  FREEBUFF_RETRY_BASE_SECONDS: "15"
+  FREEBUFF_RETRY_MAX_SECONDS: "120"
+  NODE_VERSION: "22"
+  ANDROID_API_LEVEL: "34"
+  ANDROID_SYSTEM_IMAGE: "system-images;android-34;google_apis;x86_64"
+  ANDROID_AVD_NAME: "scraper_avd"
+  ANDROID_EMULATOR_TIMEOUT_SECONDS: "900"
+
+jobs:
+  freebuff-run:
+    name: Freebuff Agent Run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    env:
+      FREEBUFF_TOKEN: ${{ secrets.FREEBUFF_TOKEN }}
+      FREEBUFF_BASE_SHA: ${{ github.sha }}
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_HEADLESS: "1"
+      ENABLE_ANDROID_EMULATOR: ${{ github.event_name == 'push' && '1' || (inputs.with_emulator || inputs.test_emulator_only) && '1' || '0' }}
+
+    steps:
+      - name: Initialize runner temp paths
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "FREEBUFF_HOME=$RUNNER_TEMP/freebuff-home" >> "$GITHUB_ENV"
+          echo "FREEBUFF_RECOVERY_DIR=$RUNNER_TEMP/freebuff-recovery" >> "$GITHUB_ENV"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore Freebuff session cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.FREEBUFF_HOME }}/projects
+            ${{ env.FREEBUFF_HOME }}/recovery-checkpoint
+          key: freebuff-session-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            freebuff-session-${{ github.run_id }}-
+
+      - name: Restore worktree checkpoint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          checkpoint_dir="$FREEBUFF_HOME/recovery-checkpoint"
+
+          if [[ -s "$checkpoint_dir/base-sha.txt" ]]; then
+            checkpoint_base="$(<"$checkpoint_dir/base-sha.txt")"
+            if [[ "$checkpoint_base" != "$GITHUB_SHA" ]]; then
+              echo "::warning::Checkpoint belongs to $checkpoint_base, bukan $GITHUB_SHA; dilewati."
+              rm -rf "$checkpoint_dir"
+              exit 0
+            fi
+          fi
+
+          if [[ -s "$checkpoint_dir/worktree.patch" ]]; then
+            git apply --check --binary "$checkpoint_dir/worktree.patch"
+            git apply --binary "$checkpoint_dir/worktree.patch"
+            echo "Restored tracked-file progress."
+          fi
+
+          if [[ -s "$checkpoint_dir/untracked-files.tar.gz" ]]; then
+            tar -xzf "$checkpoint_dir/untracked-files.tar.gz"
+            echo "Restored untracked-file progress."
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Set up Java 17
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Enable KVM hardware acceleration
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::error::/dev/kvm tidak tersedia. Emulator x86_64 membutuhkan KVM."
+            exit 1
+          fi
+
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
+
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "::error::User runner masih tidak punya akses baca/tulis ke /dev/kvm."
+            exit 1
+          fi
+          echo "Akses KVM untuk user runner sudah siap."
+
+      - name: Cache Android system image
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_SDK_ROOT }}/system-images
+          key: android-sysimg-${{ runner.os }}-api${{ env.ANDROID_API_LEVEL }}-v2
+
+      - name: Install Android emulator & system image
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+
+          (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "emulator" "platforms;android-${ANDROID_API_LEVEL}" "$ANDROID_SYSTEM_IMAGE"
+
+          {
+            sdkmanager --list_installed 2>/dev/null \
+              | grep -E 'emulator|platform-tools|system-images' || true
+          } > "$RUNNER_TEMP/emulator-packages.txt"
+          cat "$RUNNER_TEMP/emulator-packages.txt"
+
+          if ! emulator -accel-check > "$RUNNER_TEMP/emulator-accel-check.txt" 2>&1; then
+            cat "$RUNNER_TEMP/emulator-accel-check.txt" || true
+            echo "::error::Emulator tidak bisa memakai akselerasi KVM."
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/emulator-accel-check.txt"
+
+      - name: Create AVD
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+
+          mkdir -p "$ANDROID_AVD_HOME"
+          if ! printf 'no\n' | avdmanager create avd \
+            --name "$ANDROID_AVD_NAME" \
+            --package "$ANDROID_SYSTEM_IMAGE" \
+            --device "pixel_6" \
+            --force; then
+            echo "::error::Gagal membuat AVD. Daftar device yang tersedia:"
+            avdmanager list device || true
+            exit 1
+          fi
+
+          avd_config="$ANDROID_AVD_HOME/$ANDROID_AVD_NAME.avd/config.ini"
+          if [[ ! -f "$avd_config" ]]; then
+            echo "::error::config.ini AVD tidak ditemukan: $avd_config"
+            exit 1
+          fi
+
+          cat >> "$avd_config" <<'EOF'
+          hw.ramSize=4096
+          hw.keyboard=yes
+          disk.dataPartition.size=6G
+          hw.cpu.ncore=2
+          EOF
+          grep -E '^(hw.ramSize|hw.keyboard|disk.dataPartition.size|hw.cpu.ncore)=' "$avd_config" || true
+
+      - name: Boot Android emulator (background)
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH" >> "$GITHUB_ENV"
+          export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$RUNNER_TEMP/avd}"
+
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::error::/dev/kvm tidak tersedia. Emulator x86_64 tidak bisa jalan tanpa KVM."
+            exit 1
+          fi
+
+          adb kill-server >/dev/null 2>&1 || true
+          adb start-server
+
+          log_file="$RUNNER_TEMP/emulator.log"
+          : > "$log_file"
+
+          nohup "$ANDROID_HOME/emulator/emulator" -avd "$ANDROID_AVD_NAME" \
+            -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -gpu swiftshader_indirect -memory 4096 -cores 2 -accel on \
+            > "$log_file" 2>&1 &
+          emulator_pid=$!
+          echo "$emulator_pid" > "$RUNNER_TEMP/emulator.pid"
+          disown 2>/dev/null || true
+
+          echo "Menunggu emulator boot..."
+          deadline=$(( SECONDS + ANDROID_EMULATOR_TIMEOUT_SECONDS ))
+          booted=""
+          while (( SECONDS < deadline )); do
+            emu_state="$(ps -p "$emulator_pid" -o stat= 2>/dev/null | tr -d ' ' || true)"
+            if [[ -z "$emu_state" || "$emu_state" == Z* ]]; then
+              echo "::error::Proses emulator berhenti sebelum boot selesai (state: ${emu_state:-gone})."
+              tail -n 120 "$log_file" || true
+              exit 1
+            fi
+
+            if adb get-state 2>/dev/null | grep -qx 'device'; then
+              boot_completed="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [[ "$boot_completed" == "1" ]]; then
+                booted="yes"
+                break
+              fi
+            fi
+            sleep 5
+          done
+
+          if [[ "$booted" != "yes" ]]; then
+            echo "::error::Emulator tidak selesai boot dalam ${ANDROID_EMULATOR_TIMEOUT_SECONDS}s"
+            tail -n 120 "$log_file" || true
+            exit 1
+          fi
+
+          timeout 60 adb wait-for-device || true
+          adb shell input keyevent 82 || true
+          adb shell settings put global device_provisioned 1 || true
+          adb shell settings put secure user_setup_complete 1 || true
+          adb shell pm disable-user --user 0 com.google.android.setupwizard >/dev/null 2>&1 || true
+          adb shell svc power stayon true || true
+          adb shell settings put global window_animation_scale 0 || true
+          adb shell settings put global transition_animation_scale 0 || true
+          adb shell settings put global animator_duration_scale 0 || true
+          adb shell settings put global verifier_verify_adb_installs 0 || true
+
+          serial="$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')"
+          if [[ -z "$serial" ]]; then
+            echo "::error::Tidak ada device adb yang siap setelah boot."
+            adb devices -l || true
+            exit 1
+          fi
+          echo "ANDROID_SERIAL=$serial" >> "$GITHUB_ENV"
+          adb devices -l
+          adb shell getprop ro.build.version.release
+          adb shell getprop sys.boot_completed
+
+          sleep 5
+
+      - name: Verify emulator for Freebuff
+        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          adb get-state
+          adb devices -l
+          adb shell getprop ro.product.model
+          adb shell getprop sys.boot_completed
+          adb shell wm size
+          adb shell input keyevent KEYCODE_WAKEUP || true
+          adb shell wm dismiss-keyguard || true
+          adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1 || true
+          adb shell input keyevent 3 || true
+          sleep 5
+
+          dump_ok=""
+          for attempt in 1 2 3 4 5; do
+            if timeout 90 adb shell uiautomator dump /sdcard/smoke-window_dump.xml >"$RUNNER_TEMP/uiautomator.log" 2>&1 \
+              && adb shell ls /sdcard/smoke-window_dump.xml >/dev/null 2>&1; then
+              dump_ok="yes"
+              break
+            fi
+            echo "uiautomator dump percobaan $attempt gagal: $(tr '\n' ' ' < "$RUNNER_TEMP/uiautomator.log" 2>/dev/null || true)"
+            adb shell input keyevent KEYCODE_WAKEUP || true
+            adb shell wm dismiss-keyguard || true
+            adb shell input keyevent 3 || true
+            sleep 5
+          done
+
+          if [[ "$dump_ok" != "yes" ]]; then
+            echo "::error::uiautomator dump gagal setelah 5 percobaan."
+            adb shell dumpsys window | sed -n '1,80p' || true
+            exit 1
+          fi
+          adb shell ls -l /sdcard/smoke-window_dump.xml
+          adb exec-out screencap -p > "$RUNNER_TEMP/emu-smoke.png"
+          file "$RUNNER_TEMP/emu-smoke.png" || true
+          echo "Emulator siap dipakai Freebuff: adb, screencap, uiautomator dump."
+
+      - name: Install Freebuff CLI
+        if: inputs.test_emulator_only != true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for attempt in 1 2 3; do
+            if timeout 10m npm install --global "freebuff@$FREEBUFF_CLI_VERSION"; then
+              freebuff --version
+              exit 0
+            fi
+            if (( attempt < 3 )); then
+              sleep $((attempt * 10))
+            fi
+          done
+          echo "::error::Unable to install Freebuff CLI"
+          exit 1
+
+      - name: Install tmux
+        if: inputs.test_emulator_only != true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if command -v tmux >/dev/null 2>&1; then
+            tmux -V
+            exit 0
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tmux
+          tmux -V
+
+      - name: Configure Freebuff
+        if: inputs.test_emulator_only != true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          if [[ -z "${FREEBUFF_TOKEN:-}" ]]; then
+            echo "::error::FREEBUFF_TOKEN secret is required."
+            exit 1
+          fi
+
+          echo "::add-mask::${FREEBUFF_TOKEN}"
+          freebuff --version
+
+      - name: Check Freebuff recovery support
+        if: inputs.test_emulator_only != true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          freebuff --version
+          tmux -V
+          freebuff --help >/dev/null
+          echo "Freebuff CLI dan tmux siap untuk sesi recovery."
+
+      - name: Run Freebuff with session recovery
+        if: inputs.test_emulator_only != true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          echo "Repository: $GITHUB_WORKSPACE"
+          echo "Project: scrape-agent (Node.js web & app scraping toolkit)"
+          echo "Node: $(node --version) / npm: $(npm --version)"
+          echo "Freebuff: $(freebuff --version)"
+
+          bash .github/scripts/run-freebuff-with-recovery.sh prompt.md
+
+      - name: Collect changed files and recovery diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          mkdir -p "$FREEBUFF_HOME"
+
+          rm -f .freebuff-ci-done
+          git add -A
+
+          mkdir -p output_artifact freebuff_diagnostics
+          : > output_artifact/deleted_files.txt
+
+          while IFS= read -r -d '' file; do
+            if [[ -e "$file" || -L "$file" ]]; then
+              mkdir -p "output_artifact/$(dirname "$file")"
+              cp -a "$file" "output_artifact/$file"
+            else
+              printf '%s\n' "$file" >> output_artifact/deleted_files.txt
+            fi
+          done < <(git diff --cached --name-only -z)
+
+          if [[ -s ai-response-recap.txt ]]; then
+            cp ai-response-recap.txt output_artifact/ai-response-recap.txt
+          fi
+
+          if [[ -d "$FREEBUFF_RECOVERY_DIR" ]]; then
+            cp -a "$FREEBUFF_RECOVERY_DIR/." freebuff_diagnostics/
+          fi
+
+          # Jangan pernah menyalin credentials.json: isinya token akun.
+          if [[ -d "$FREEBUFF_HOME/projects" ]]; then
+            mkdir -p freebuff_diagnostics/projects
+            cp -a "$FREEBUFF_HOME/projects/." freebuff_diagnostics/projects/ || true
+          fi
+
+          if [[ -d "$FREEBUFF_HOME/recovery-checkpoint" ]]; then
+            mkdir -p freebuff_diagnostics/recovery-checkpoint
+            cp -a "$FREEBUFF_HOME/recovery-checkpoint/." freebuff_diagnostics/recovery-checkpoint/ || true
+          fi
+
+          if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
+            tail -n 500 "$RUNNER_TEMP/emulator.log" > freebuff_diagnostics/emulator.log || true
+          fi
+          cp "$RUNNER_TEMP/emulator-packages.txt" freebuff_diagnostics/emulator-packages.txt 2>/dev/null || true
+          cp "$RUNNER_TEMP/emulator-accel-check.txt" freebuff_diagnostics/emulator-accel-check.txt 2>/dev/null || true
+          cp "$RUNNER_TEMP/emulator.pid" freebuff_diagnostics/emulator.pid 2>/dev/null || true
+          cp "$RUNNER_TEMP/emu-smoke.png" freebuff_diagnostics/emu-smoke.png 2>/dev/null || true
+
+          if command -v adb >/dev/null 2>&1 && adb get-state >/dev/null 2>&1; then
+            adb devices -l > freebuff_diagnostics/adb-devices.txt 2>&1 || true
+            adb shell getprop sys.boot_completed > freebuff_diagnostics/emu-boot-completed.txt 2>&1 || true
+            adb shell wm size > freebuff_diagnostics/emu-wm-size.txt 2>&1 || true
+            adb shell pm list packages > freebuff_diagnostics/emu-packages.txt 2>&1 || true
+            adb logcat -d -t 500 > freebuff_diagnostics/emu-logcat.txt 2>&1 || true
+            adb exec-out screencap -p > freebuff_diagnostics/emu-final.png 2>/dev/null || true
+            timeout 90 adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/window_dump.xml freebuff_diagnostics/emu-window_dump.xml >/dev/null 2>&1 || true
+          else
+            adb devices -l > freebuff_diagnostics/adb-devices.txt 2>&1 || true
+          fi
+
+      - name: Save Freebuff session cache
+        if: always() && inputs.test_emulator_only != true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.FREEBUFF_HOME }}/projects
+            ${{ env.FREEBUFF_HOME }}/recovery-checkpoint
+          key: freebuff-session-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload Freebuff changes
+        if: always() && inputs.test_emulator_only != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: freebuff-output-${{ github.sha }}-${{ github.run_attempt }}
+          path: output_artifact/
+          retention-days: 14
+
+      - name: Upload Freebuff recovery diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freebuff-recovery-${{ github.sha }}-${{ github.run_attempt }}
+          path: freebuff_diagnostics/
+          if-no-files-found: warn
+          retention-days: 7
+
+  verify:
+    name: Lint, Test & Scraper Smoke Check
+    needs: freebuff-run
+    if: inputs.test_emulator_only != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      CI: "true"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download Freebuff changes
+        uses: actions/download-artifact@v4
+        with:
+          name: freebuff-output-${{ github.sha }}-${{ github.run_attempt }}
+          path: freebuff_changes
+
+      - name: Apply Freebuff changes to workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s "freebuff_changes/deleted_files.txt" ]]; then
+            while IFS= read -r deleted; do
+              [[ -z "$deleted" ]] && continue
+              rm -rf -- "$deleted"
+              parent_dir="$(dirname -- "$deleted")"
+              while [[ -n "$parent_dir" && "$parent_dir" != "." && "$parent_dir" != "/" ]]; do
+                rmdir "$parent_dir" 2>/dev/null || break
+                parent_dir="$(dirname -- "$parent_dir")"
+              done
+            done < "freebuff_changes/deleted_files.txt"
+          fi
+
+          rm -f freebuff_changes/deleted_files.txt freebuff_changes/ai-response-recap.txt
+          if [[ -n "$(ls -A freebuff_changes 2>/dev/null || true)" ]]; then
+            cp -a freebuff_changes/. .
+          fi
+          rm -rf freebuff_changes
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -f package.json ]]; then
+            echo "::error::package.json tidak ditemukan. Project ini Node.js, jadi package.json wajib ada."
+            exit 1
+          fi
+
+          if [[ -f package-lock.json ]]; then
+            npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium (jika dipakai)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if node -e "const p=require('./package.json');process.exit(((p.dependencies||{})['playwright']||(p.devDependencies||{})['playwright']||(p.dependencies||{})['playwright-core'])?0:1)"; then
+            npx --yes playwright install --with-deps chromium
+          else
+            echo "Playwright tidak terpasang, lewati install browser."
+          fi
+
+      - name: Syntax check seluruh source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mapfile -d '' files < <(git ls-files -z -- '*.js' '*.mjs' '*.cjs' | grep -zv '^node_modules/' || true)
+          if (( ${#files[@]} == 0 )); then
+            echo "Tidak ada file JS untuk dicek."
+            exit 0
+          fi
+          failed=0
+          for file in "${files[@]}"; do
+            if ! node --check "$file"; then
+              echo "::error file=$file::Syntax error"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Run lint (jika ada)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if npm run --silent 2>/dev/null | grep -qx '  lint'; then
+            npm run lint
+          else
+            echo "Tidak ada script lint."
+          fi
+
+      - name: Run tests (jika ada)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if node -e "const s=require('./package.json').scripts||{};process.exit(s.test?0:1)"; then
+            npm test
+          else
+            echo "Tidak ada script test."
+          fi
+
+      - name: Smoke check CLI
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ -f src/index.js ]]; then
+            node src/index.js --help || node src/index.js --list
+          else
+            echo "src/index.js belum ada, lewati smoke check."
+          fi
+
+      - name: Tulis ringkasan job
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          {
+            echo "## Freebuff Scraper Run"
+            echo ""
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Node: \`$(node --version)\`"
+            echo "- File JS: \`$(git ls-files '*.js' '*.mjs' '*.cjs' | wc -l)\`"
+            echo "- Log Freebuff: artifact \`freebuff-output-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT\`"
+            echo "- Diagnostik: artifact \`freebuff-recovery-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT\`"
+            echo ""
+            echo "### Dependensi"
+            echo '```'
+            node -e "const p=require('./package.json');console.log(JSON.stringify({dependencies:p.dependencies||{},devDependencies:p.devDependencies||{}},null,2))" 2>/dev/null || echo "n/a"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
