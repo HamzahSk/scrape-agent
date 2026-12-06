@@ -273,6 +273,8 @@ jobs:
           adb shell getprop ro.build.version.release
           adb shell getprop sys.boot_completed
 
+          sleep 5
+
       - name: Verify emulator for Codex
         if: env.ENABLE_ANDROID_EMULATOR == '1'
         shell: bash
@@ -286,8 +288,29 @@ jobs:
           adb shell wm size
           adb shell input keyevent KEYCODE_WAKEUP || true
           adb shell wm dismiss-keyguard || true
+          adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1 || true
           adb shell input keyevent 3 || true
-          timeout 90 adb shell uiautomator dump /sdcard/smoke-window_dump.xml
+          sleep 5
+
+          dump_ok=""
+          for attempt in 1 2 3 4 5; do
+            if timeout 90 adb shell uiautomator dump /sdcard/smoke-window_dump.xml >"$RUNNER_TEMP/uiautomator.log" 2>&1 \
+              && adb shell ls /sdcard/smoke-window_dump.xml >/dev/null 2>&1; then
+              dump_ok="yes"
+              break
+            fi
+            echo "uiautomator dump percobaan $attempt gagal: $(tr '\n' ' ' < "$RUNNER_TEMP/uiautomator.log" 2>/dev/null || true)"
+            adb shell input keyevent KEYCODE_WAKEUP || true
+            adb shell wm dismiss-keyguard || true
+            adb shell input keyevent 3 || true
+            sleep 5
+          done
+
+          if [[ "$dump_ok" != "yes" ]]; then
+            echo "::error::uiautomator dump gagal setelah 5 percobaan."
+            adb shell dumpsys window | sed -n '1,80p' || true
+            exit 1
+          fi
           adb shell ls -l /sdcard/smoke-window_dump.xml
           adb exec-out screencap -p > "$RUNNER_TEMP/emu-smoke.png"
           file "$RUNNER_TEMP/emu-smoke.png" || true
