@@ -1,19 +1,15 @@
-perbahrui scrape chatgpt, Tambahkan metode login
-coba lakukan login ke akun ini 
 
-email: rockyyrec@outlook.com
-password: MJgxKWzw7nRYPoA1
+Coba lakukan testing scrape web ini menggunakan chromium 
+https://savefrom.co.id/
 
-ini hanya akun sementara.
+Download video atau audio dari link ini
+https://youtu.be/6WHizJ8CSPY
 
-Jika memerlukan aplikasi, Unduh aplikasi dari sini pake chromium 
-https://chatgpt.id.uptodown.com/android
+Pastika fiturnya lengkap, lakukan analisis network devtools untuk hasil yang akurat.
+Hasil akhirnya diharapkan mempunyai struktur yang seperti file youtube-toolkit.js
 
-Gunakan emulator untuk menjalankan aplikasi, analisis struktur network nya
+jadi pastikan scraper nya berdiri sendiri, jadi cukup 1 file, agar bisa di pake di project manapun, pastikan juga bisa dipakai tanpa chromium. tetap buat filenya meskipun gagal, aku bisa cek di terminal .
 
+pastikan scraper nya beneran berfungsi dan bisa untuk mendownload video YouTube 
 
-analisis struktur melalui devtools network, cek endpoint, respon, dan request nya. 
-
-pastikan scraper nya bisa berfungsi normal, bisa melanjutkan sessi, send file, image, edit image, bikin gambar dll sebagainya.
-
-<freebuff>
+<freepi>

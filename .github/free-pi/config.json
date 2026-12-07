@@ -1,7 +1,7 @@
 {
   "$comment": "Konfigurasi agent free-pi untuk GitHub Actions. Dibaca oleh .github/free-pi/config.mjs, yang mengekspor nilainya sebagai env FREEPI_* sebelum agent dijalankan. Provider, base URL, header, dan daftar model tetap di .github/free-pi/models.json.",
   "agent": {
-    "model": "deepseek-v4.1-flash",
+    "model": "glm-5.3-flash",
     "thinking": "medium",
     "tools": "",
     "approveProject": false
