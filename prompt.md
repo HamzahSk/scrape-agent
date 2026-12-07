@@ -16,4 +16,4 @@ analisis struktur melalui devtools network, cek endpoint, respon, dan request ny
 
 pastikan scraper nya bisa berfungsi normal, bisa melanjutkan sessi, send file, image, edit image, bikin gambar dll sebagainya.
 
-<freepi>
+<freebuff>
