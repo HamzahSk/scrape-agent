@@ -1,20 +1,52 @@
-Codex recovery result: success
-Attempts used: 2/5
-Resume turns: 1
-Session ID: 01a24b4f-da46-7d50-b7a6-7b5f8a421307
+Freebuff recovery result: success
+Attempts used: 1/4
+Session: tmux/freebuff-ci
+Session ID: 2026-12-07T02-54-26.993Z
 Last status: completed
 
-Final Codex response:
-**Selesai**
-- Scraper publik Scribd tersedia di `scrapers/scribd-toolkit.js:391` (pencarian), `scrapers/scribd-toolkit.js:422` (metadata + preview), dan `scrapers/scribd-toolkit.js:560` (unduhan aman).
-- Adapter CLI ada di `src/sites/scribd.js:27`; script baru `npm run scribd` di `package.json:15`; dokumentasi lengkap di `README.md:132`.
-- Verifikasi: `npm run lint` lolos, seluruh **67/67 test** lolos, live search “nodejs” berhasil, dan pembacaan dokumen `720493406` mengembalikan judul, 184 halaman, serta preview.
+Final response:
+GPTMail temporary mail scraper — selesai dan terverifikasi.
 
+## Hasil
+- `scrapers/gptmail-toolkit.js` — toolkit standalone (Node fetch + SSE, tanpa Chromium), mengikuti pola
+  `youtube-toolkit.js`/`scribd-toolkit.js`: envelope `{status, success, message, source, result}`.
+- `src/sites/gptmail.js` — adapter registry (`gptmail`, kind `web`), muncul di `node src/index.js --list`.
+- `tests/gptmail-toolkit.test.js` — 18 unit test offline (fake fetch, tanpa jaringan).
+- `package.json` — script `npm run gptmail`; `src/index.js` — opsi `--name/--domain/--subdomain/--id/--api-key/--duration/--max-events/--stream-idle`; `README.md` — dokumentasi alur jaringan.
+
+## Struktur API (inspeksi DevTools Network + bundle `/api`)
+- `GET /api/domains/public?view=bootstrap` → domain publik, subdomain (`wildcard`/`children`), `mx_target`.
+- `POST /api/browser-verification {}` → cookie `gm_browser_verified` (wajib, same-origin).
+- `POST /api/inbox-token {email, include_emails}` → `auth.token` (`x-inbox-token`).
+- `GET /api/emails?email=...&before_timestamp=&before_id=` → daftar + cursor.
+- `GET /api/emails/changes?email=...&since=<cursor>` → polling.
+- `GET /api/emails/stream?email=...&since=<cursor>` → SSE `connected` / `new_email` / `cursor` /
+  `stream_complete`; reconnect 5s/15s/30s/60s memakai cursor terakhir.
+- `GET /api/email/{id}?email=&include_raw=`, `DELETE /api/email/{id}`, `DELETE /api/emails/clear` (loop `has_more`).
+- `POST /api/generate-email {prefix, domain}` (header `x-api-key`), `GET /api/public-key-status?reveal=1`
+  (header `X-Public-Key-Reveal: click`), `POST /api/private-domains/unlock`, `GET /api/generate-identity`, `GET /api/stats`.
+
+## Pemakaian
 ```bash
-npm ci
-npm run scribd -- --input "nodejs" --limit 5 --json
-npm run scribd -- --input "https://www.scribd.com/document/720493406/NodeJS-Essentials" --json
+npm run gptmail -- --name demo --domain swiftotter.cyou --json
+npm run gptmail -- --action domains
+npm run gptmail -- --action stream --input "demo@swiftotter.cyou" --duration 60000
+npm run gptmail -- --action read --input "demo@x.cyou" --id <email-id>
+npm run gptmail -- --action clear --input "demo@x.cyou"
 ```
 
-**Batasan**
-Dekripsi, endpoint privat APK, bypass login/paywall, dan rekonstruksi dokumen penuh tidak diimplementasikan. Unduhan PDF/DOC hanya berjalan jika Anda memberikan `SCRIBD_DOWNLOAD_URL` yang sah; tanpa itu scraper mengembalikan `SCRIBD_AUTH_REQUIRED`. Jalur publik untuk pencarian, metadata, dan preview sudah berfungsi tanpa login.
+## Verifikasi
+- `npm run lint` → 40 file bersih.
+- `npm test` → 85/85 lolos (67 lama + 18 baru).
+- Live: katalog domain, inbox acak, inbox nama+domain kustom (`demo.scraper@swiftotter.cyou`),
+  identitas acak, API key publik (`/api/generate-email` + `x-api-key`), dan SSE live semuanya 200.
+- End-to-end nyata: email dikirim via SMTP ke MX `email.chatgpt.org.uk`; stream mengeluarkan `new_email`,
+  `GET /api/emails` mengembalikan 1 email, detail memuat `content`, `from_address`, dan
+  `verification_code` 991122, lalu `DELETE` berhasil.
+
+## Batasan
+- Retensi email ±24 jam dan domain bisa berubah; katalog diambil ulang tiap kali.
+- Sesi web butuh `/api/browser-verification` (otomatis, cookie 24 jam); rate limit generator 30 req/10 detik.
+- Endpoint privat/members-only (`/api/domains/members`) tidak dipakai karena butuh login Cloudflare;
+  domain privat hanya via `private-domains/unlock` dengan password yang sah.
+- Pengiriman email uji dilakukan sendiri via SMTP; scraper hanya membaca inbox.

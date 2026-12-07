@@ -38,6 +38,7 @@ scrapers/
   youtube-toolkit.js  scraper YouTube standalone
   snaptik-toolkit.js  scraper TikTok/SnapTik standalone
   chatgpt-toolkit.js  scraper ChatGPT Android anonim standalone
+  gptmail-toolkit.js  scraper temporary mail GPTMail standalone
 ```
 
 ## Perintah lokal
@@ -53,6 +54,9 @@ npm start -- snaptik --input "https://vt.tiktok.com/ZSs7YHBNJ/" --json
 npm start -- snaptik --input "https://vt.tiktok.com/ZSs7YHBNJ/" --format audio --download out/audio.mp3
 npm run chatgpt -- --input "Jelaskan Node.js dalam satu paragraf" --json
 npm run chatgpt -- --input "Halo" --model auto --stream
+npm run gptmail -- --action domains
+npm run gptmail -- --name demo --domain swiftotter.cyou --json
+npm run gptmail -- --action stream --input "demo@swiftotter.cyou" --duration 60000
 ```
 
 Scraper baru cukup tambah file di `src/sites/`:
@@ -182,6 +186,83 @@ Envelope hasil sama dengan scraper lain:
 `--stream` menampilkan event delta ke `stderr`, sedangkan JSON hasil akhir tetap ditulis ke
 `stdout` agar bisa dipipe. Endpoint guest tunduk pada rate limit dan kuota OpenAI; scraper
 ini tidak mencoba melewati batas tersebut atau mengakses fitur yang membutuhkan akun.
+
+## GPTMail temporary mail standalone
+
+`scrapers/gptmail-toolkit.js` memakai endpoint yang dipanggil UI
+`https://mail.chatgpt.org.uk` (hasil inspeksi DevTools Network), tanpa login dan tanpa
+Chromium. Sesi web diverifikasi lewat `POST /api/browser-verification` (cookie
+`gm_browser_verified`), lalu setiap alamat mendapat token inbox sendiri di header
+`x-inbox-token`. API key resmi (`--api-key` atau `GPTMAIL_API_KEY`) opsional; kunci API
+publik harian juga bisa diambil sendiri lewat `GET /api/public-key-status?reveal=1`.
+
+```js
+import {
+  createGptMailInbox,
+  streamGptMailInbox,
+  readGptMailInbox,
+  createGptMailSession,
+} from './scrapers/gptmail-toolkit.js';
+
+const inbox = await createGptMailInbox({ name: 'demo.test', domain: 'swiftotter.cyou' });
+console.log(inbox.result.email);
+
+// Nama kustom, atau acak dari katalog domain publik:
+await createGptMailInbox({ name: 'checkout' });
+await createGptMailInbox({});
+
+const session = createGptMailSession({ email: inbox.result.email });
+const email = await session.waitForEmail({ subjectIncludes: 'verification', timeoutMs: 120_000 });
+const detail = await session.getEmail(email.id);
+console.log(detail.verification_code, detail.text);
+
+for await (const event of streamGptMailInbox({ email: inbox.result.email, durationMs: 60_000 })) {
+  if (event.type === 'new_email') console.log(event.email.subject);
+}
+```
+
+Alur jaringan yang dipakai:
+
+1. `GET /api/domains/public?view=bootstrap` — katalog domain publik, subdomain
+   (`wildcard`/`children`), dan `mx_target`.
+2. `POST /api/browser-verification` (`{}`) — mengeset cookie `gm_browser_verified`;
+   wajib untuk request sesi web (`credentials: same-origin`).
+3. `POST /api/inbox-token` `{ email, include_emails }` — membalas `auth.token`
+   (`x-inbox-token`) dan inbox awal (`cursor`, `has_more`, `next_cursor`).
+4. `GET /api/emails?email=...` — daftar email; paginasi dengan
+   `before_timestamp` + `before_id`. `GET /api/emails/changes?email=...&since=<cursor>`
+   untuk polling.
+5. `GET /api/emails/stream?email=...&since=<cursor>` — SSE `text/event-stream` dengan
+   event `connected`, `new_email`, `cursor`, `stream_complete`; scraper menyambung ulang
+   memakai `since` dan delay 5s/15s/30s/60s.
+6. `GET /api/email/{id}?email=...` — detail (`content`, `html_content`, `headers`,
+   `attachments`); `DELETE /api/email/{id}` hapus satu, `DELETE /api/emails/clear`
+   kosongkan inbox (ulang selama `has_more`).
+7. `POST /api/generate-email` `{ prefix, domain }` dengan header `x-api-key` bila API key
+   tersedia; `POST /api/private-domains/unlock` `{ email, password }` untuk inbox privat.
+8. `GET /api/generate-identity` (identitas acak), `GET /api/stats` (statistik situs).
+
+Envelope hasil mengikuti pola scraper lain:
+
+```json
+{
+  "status": 200,
+  "success": true,
+  "message": "Inbox GPTMail berhasil dibuat",
+  "source": "gptmail",
+  "result": {
+    "email": "demo.test@swiftotter.cyou",
+    "name": "demo.test",
+    "domain": "swiftotter.cyou",
+    "inbox": { "emails": [], "count": 0, "cursor": 1796612587, "has_more": false },
+    "auth": { "token": "eyJzaWQ...", "expires_at": 1796613187 }
+  }
+}
+```
+
+Aksi CLI: `domains`, `inbox` (default), `stream`, `read`, `delete`, `clear`, `stats`,
+`identity`. Email disimpan sekitar 24 jam; API key hanya melayani domain publik, bukan
+domain privat/members-only.
 
 ## Workflow Codex
 

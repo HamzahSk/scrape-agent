@@ -12,6 +12,8 @@
  *   node src/index.js chatgpt --input "Halo" --model auto --stream
  *   node src/index.js scribd --input "nodejs" --limit 5
  *   node src/index.js scribd --input "https://www.scribd.com/document/123/Judul" --json
+ *   node src/index.js gptmail --name demo --domain swiftotter.cyou
+ *   node src/index.js gptmail --action stream --input "demo@swiftotter.cyou" --duration 60000
  *   node src/index.js --all --json --out out/hasil.json
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -47,6 +49,14 @@ Opsi:
       --limit <n>         Jumlah hasil pencarian Scribd, default 10
       --page <n>          Halaman hasil pencarian Scribd
       --preview-chars <n> Batas karakter preview dokumen Scribd
+      --name <prefix>     Nama/prefix email GPTMail, mis. demo atau demo.test
+      --domain <domain>   Domain email GPTMail (publik atau domain sendiri)
+      --subdomain <label> Label subdomain GPTMail, dipakai bersama --domain
+      --id <email-id>     ID email GPTMail untuk aksi read/delete
+      --api-key <key>     API key GPTMail (opsional, env GPTMAIL_API_KEY)
+      --duration <ms>     Durasi stream inbox GPTMail, default 60000
+      --max-events <n>    Berhenti stream GPTMail setelah N event
+      --stream-idle <ms>  Batas idle stream GPTMail, default 90000
       --serial <id>       Serial adb untuk scraper android
   -h, --help              Tampilkan bantuan ini
 `;
@@ -73,6 +83,14 @@ async function main(argv) {
       limit: { type: 'string' },
       page: { type: 'string' },
       'preview-chars': { type: 'string' },
+      name: { type: 'string' },
+      domain: { type: 'string' },
+      subdomain: { type: 'string' },
+      id: { type: 'string' },
+      'api-key': { type: 'string' },
+      duration: { type: 'string' },
+      'max-events': { type: 'string' },
+      'stream-idle': { type: 'string' },
       serial: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },

@@ -1,11 +1,19 @@
-lakukan scrape website temporary mail ini menggunakan chromium 
+perbahrui scrape chatgpt, Tambahkan metode login
+coba lakukan login ke akun ini 
 
-https://mail.chatgpt.org.uk/
+email: rockyyrec@outlook.com
+password: MJgxKWzw7nRYPoA1
 
-analisis struktur melalui devtools network, cek endpoint, respon, dan request nya. lalu buat scrape dengan struktur yang mirip seperti yang ada di folder scrapers . 
+ini hanya akun sementara.
 
-pastikan scraper nya bisa berfungsi secara normal, bisa membuat email, costum domain dan nama, stream inbox, dll sebagainya. 
+Jika memerlukan aplikasi, Unduh aplikasi dari sini pake chromium 
+https://chatgpt.id.uptodown.com/android
 
-tetap buat scrape meskipun gagal
+Gunakan emulator untuk menjalankan aplikasi, analisis struktur network nya
 
-<freebuff>
+
+analisis struktur melalui devtools network, cek endpoint, respon, dan request nya. 
+
+pastikan scraper nya bisa berfungsi normal, bisa melanjutkan sessi, send file, image, edit image, bikin gambar dll sebagainya.
+
+<freepi>
