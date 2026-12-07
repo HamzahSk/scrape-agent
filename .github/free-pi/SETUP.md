@@ -113,9 +113,32 @@ Nama model hanya boleh yang terdaftar di `models.json`; segarkan daftarnya denga
 
 ### Otomatis lewat `prompt.md`
 
-Trigger `push` saat ini dikomentari (sama seperti `codex.yml`). Aktifkan blok
-`push: paths: ["prompt.md"]` di `on:` bila ingin setiap perubahan `prompt.md`
-memicu run; isi file itu dipakai langsung sebagai prompt.
+Trigger `push` aktif untuk `paths: ["prompt.md"]`. Namun agent **hanya** dijalankan
+bila `prompt.md` memuat salah satu marker:
+
+| Marker | Perilaku |
+| --- | --- |
+| `<freepi>` | Mulai sesi baru (job agent jalan) |
+| `<freepi: SESSION_ID>` | Lanjutkan sesi dengan id tersebut (resume lintas run) |
+| *(tidak ada marker)* | Push **tidak menjalankan agent** sama sekali — tanpa biaya/kuota, tapi juga tanpa verify |
+
+Marker bisa ditaruh di komentar `#` atau di mana pun di dalam file.
+`<freepi: SESSION_ID>` membuat run melanjutkan sesi yang sama persis (konteks
+percakapan + worktree dari cache branch), jadi kamu bisa bekerja berkali-kali
+melalui beberapa commit `prompt.md` di sesi yang sama.
+
+```markdown
+# Marker sesi free-pi
+#   <freepi>              -> mulai sesi baru
+#   <freepi: ID>          -> lanjutkan sesi dengan ID tersebut
+#
+Unduh aplikasi ini pake chromium atau emulator ...
+```
+
+**Di mana dapat session id?** Setiap run yang menjalankan agent menampilkan di
+**job summary** (tab Summary pada run) blok berisi `<freepi: ID>` yang bisa
+langsung di-copy; id yang sama juga ada di `ai-response-recap.txt`
+(`Session ID: ...`, ada di artifact `freepi-output-*`).
 
 ### Manual
 
@@ -144,7 +167,7 @@ gh run watch
 
 `ai-response-recap.txt` berisi hasil akhir agent, jumlah attempt, status terakhir,
 dan session ID. Job `verify` menulis ringkasan dependency & jumlah file JS ke job
-summary.
+summary, termasuk blok `<freepi: ID>` untuk melanjutkan sesi pada run berikutnya.
 
 ## 6. Cara kerja retry & resume
 

@@ -51,6 +51,14 @@ if [[ ! -f "$prompt_file" ]]; then
   exit 2
 fi
 
+# Tangkap id sesi yang diminta dari marker <freebuff: id> (jika ada) dan
+# bersihkan marker dari prompt yang dikirim ke agent.
+requested_session_id="$(grep -oE '<freebuff:[[:space:]]*[^>]+>' "$prompt_file" 2>/dev/null | head -n 1 | sed -E 's/<freebuff:[[:space:]]*//;s/>$//' | tr -d '[:space:]' || true)"
+cleaned_prompt="$state_dir/prompt-cleaned-${run_label:-local}.md"
+mkdir -p "$state_dir"
+sed -E 's/<freebuff:[^>]*>//g; s/<freebuff>//g' "$prompt_file" > "$cleaned_prompt"
+prompt_file="$cleaned_prompt"
+
 echo "::add-mask::${FREEBUFF_TOKEN}"
 
 mkdir -p "$config_dir" "$state_dir" "$(dirname "$recap_file")"
@@ -114,6 +122,11 @@ export TERM="${TERM:-xterm-256color}"
 checkpoint_dir="$config_dir/recovery-checkpoint"
 mkdir -p "$checkpoint_dir"
 
+session_id="$requested_session_id"
+if [[ -z "$session_id" && -s "$checkpoint_dir/session-id.txt" ]]; then
+  session_id="$(<"$checkpoint_dir/session-id.txt")"
+fi
+
 base_sha="${FREEBUFF_BASE_SHA:-}"
 if [[ -z "$base_sha" && -s "$checkpoint_dir/base-sha.txt" ]]; then
   base_sha="$(<"$checkpoint_dir/base-sha.txt")"
@@ -155,6 +168,14 @@ checkpoint_worktree() {
     checkpoint_status="$command_status"
   fi
 
+  if [[ -n "${session_id:-}" ]]; then
+    printf '%s\n' "$session_id" > "$checkpoint_dir/session-id.txt"
+    command_status=$?
+    if (( command_status != 0 && checkpoint_status == 0 )); then
+      checkpoint_status="$command_status"
+    fi
+  fi
+
   return "$checkpoint_status"
 }
 
@@ -184,11 +205,19 @@ start_session() {
   tmux kill-session -t "$session_name" 2>/dev/null || true
 
   local launch
-  launch="cd $(printf '%q' "$PWD") && \
+  if [[ -n "${session_id:-}" ]]; then
+    launch="cd $(printf '%q' "$PWD") && \
+    FREEBUFF_CONFIG_DIR=$(printf '%q' "$config_dir") \
+    CODEBUFF_API_KEY=$(printf '%q' "$FREEBUFF_TOKEN") \
+    TERM=$(printf '%q' "$TERM") \
+    exec freebuff --cwd $(printf '%q' "$PWD") --trust-agents --continue $(printf '%q' "$session_id")"
+  else
+    launch="cd $(printf '%q' "$PWD") && \
     FREEBUFF_CONFIG_DIR=$(printf '%q' "$config_dir") \
     CODEBUFF_API_KEY=$(printf '%q' "$FREEBUFF_TOKEN") \
     TERM=$(printf '%q' "$TERM") \
     exec freebuff --cwd $(printf '%q' "$PWD") --trust-agents"
+  fi
 
   tmux new-session -d -s "$session_name" -x 220 -y 60 "$launch"
 
@@ -313,6 +342,11 @@ write_summary() {
     echo "Freebuff recovery result: $result"
     echo "Attempts used: $attempts_used/$max_attempts"
     echo "Session: tmux/$session_name"
+    if [[ -n "${session_id:-}" ]]; then
+      echo "Session ID: $session_id"
+    else
+      echo "Session ID: unavailable"
+    fi
     if [[ -n "$reason" ]]; then
       echo "Last status: $reason"
     fi
@@ -322,6 +356,12 @@ write_summary() {
   } > "$recap_file"
 
   cp "$recap_file" "$state_dir/summary-$run_label.txt"
+}
+
+discover_session_id() {
+  if [[ -d "$config_dir/projects" ]]; then
+    find "$config_dir/projects" -type d -path '*/chats/*' -printf '%T@ %f\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2-
+  fi
 }
 
 ci_contract="CI completion contract: when (and only when) the task is complete and verified, write your final summary to \`$recap_file\` and then create an empty file named \`$done_marker\` in the repository root. Do not create \`$done_marker\` before all work and verification are finished. If the task cannot be completed, do not create it."
@@ -390,6 +430,13 @@ for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
   cat "$attempt_log" >> "$execution_log"
   last_attempt_log="$attempt_log"
 
+  if [[ -z "${session_id:-}" ]]; then
+    discovered_session_id="$(discover_session_id)"
+    if [[ -n "$discovered_session_id" ]]; then
+      session_id="$discovered_session_id"
+    fi
+  fi
+
   set +e
   checkpoint_worktree
   checkpoint_status=$?
@@ -400,6 +447,12 @@ for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
 
   if [[ -f "$done_marker" ]]; then
     echo "Freebuff completed successfully on attempt $attempt."
+    if [[ -z "${session_id:-}" ]]; then
+      discovered_session_id="$(discover_session_id)"
+      if [[ -n "$discovered_session_id" ]]; then
+        session_id="$discovered_session_id"
+      fi
+    fi
     rm -f "$done_marker"
     write_summary "success" "$attempt" "completed" "$attempt_log"
     stop_session

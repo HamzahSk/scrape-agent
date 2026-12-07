@@ -44,12 +44,15 @@ on:
         type: boolean
         default: false
 
-  # Aktifkan jika ingin otomatis berjalan saat prompt.md berubah.
-#  push:
-#    branches:
-#      - main
-#    paths:
-#      - "prompt.md"
+  # Otomatis berjalan saat prompt.md berubah. Agent HANYA dijalankan bila
+  # prompt.md memuat marker <freepi> (sesi baru) atau <freepi: SESSION_ID>
+  # (lanjutkan sesi). Tanpa marker, job freepi-run selesai cepat tanpa agent,
+  # emulator, upload, dan tanpa verify.
+  push:
+    branches:
+      - main
+    paths:
+      - "prompt.md"
 
   workflow_call:
     inputs:
@@ -102,6 +105,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
 
+    outputs:
+      should_verify: ${{ steps.check-marker.outputs.should_verify == 'true' || github.event_name != 'push' }}
+      session_id: ${{ steps.publish-session.outputs.session_id }}
+
     env:
       FREEPI_TOKEN: ${{ secrets.FREEPI_TOKEN }}
       FREEPI_BASE_SHA: ${{ github.sha }}
@@ -126,8 +133,11 @@ jobs:
         with:
           path: ${{ env.FREEPI_HOME }}
           key: freepi-session-${{ github.run_id }}-${{ github.run_attempt }}
+          # restore-keys kedua memungkinkan resume sesi lintas run di branch yang
+          # sama (session id dari marker <freepi: id> di prompt.md).
           restore-keys: |
             freepi-session-${{ github.run_id }}-
+            freepi-session-${{ github.ref_name }}
 
       - name: Restore worktree checkpoint
         shell: bash
@@ -135,24 +145,99 @@ jobs:
           set -Eeuo pipefail
           checkpoint_dir="$FREEPI_HOME/recovery-checkpoint"
 
+          # Patch & file untracked dari run sebelumnya bisa di-restore. Kalau
+          # dasarnya commit yang sama dengan sekarang -> restore penuh dan
+          # ketat (gagal bila tidak bisa apply). Lintas run (commit baru,
+          # mis. resume <freepi: id>) -> coba apply bertoleran: kalau patch
+          # tidak bisa diterapkan, dilewati dengan warning, jangan gagalkan
+          # job (sesi tetap dilanjutkan lewat transcript).
+          checkpoint_base=""
           if [[ -s "$checkpoint_dir/base-sha.txt" ]]; then
             checkpoint_base="$(<"$checkpoint_dir/base-sha.txt")"
-            if [[ "$checkpoint_base" != "$GITHUB_SHA" ]]; then
-              echo "::error::Recovery checkpoint belongs to $checkpoint_base, not $GITHUB_SHA"
-              exit 1
-            fi
+          fi
+          same_commit="no"
+          if [[ -n "$checkpoint_base" && "$checkpoint_base" == "$GITHUB_SHA" ]]; then
+            same_commit="yes"
           fi
 
           if [[ -s "$checkpoint_dir/worktree.patch" ]]; then
-            git apply --check --binary "$checkpoint_dir/worktree.patch"
-            git apply --binary "$checkpoint_dir/worktree.patch"
-            echo "Restored tracked-file progress."
+            if [[ "$same_commit" == "yes" ]]; then
+              git apply --check --binary "$checkpoint_dir/worktree.patch"
+              git apply --binary "$checkpoint_dir/worktree.patch"
+              echo "Restored tracked-file progress (same commit $GITHUB_SHA)."
+            else
+              if git apply --check --binary "$checkpoint_dir/worktree.patch" 2>/dev/null; then
+                git apply --binary "$checkpoint_dir/worktree.patch"
+                echo "Restored tracked-file progress dari $checkpoint_base (lintas run)."
+              else
+                echo "::warning::Patch checkpoint dari $checkpoint_base tidak bisa diterapkan ke $GITHUB_SHA; progress file tracked dilewati. Sesi tetap dilanjutkan lewat transcript."
+              fi
+            fi
           fi
 
           if [[ -s "$checkpoint_dir/untracked-files.tar.gz" ]]; then
-            tar -xzf "$checkpoint_dir/untracked-files.tar.gz"
-            echo "Restored untracked-file progress."
+            if [[ "$same_commit" == "yes" ]]; then
+              tar -xzf "$checkpoint_dir/untracked-files.tar.gz"
+              echo "Restored untracked-file progress."
+            else
+              restore_tmp="$RUNNER_TEMP/untracked-restore"
+              rm -rf "$restore_tmp"
+              mkdir -p "$restore_tmp"
+              tar -xzf "$checkpoint_dir/untracked-files.tar.gz" -C "$restore_tmp"
+              while IFS= read -r -d '' relpath; do
+                rel="${relpath#./}"
+                # Jangan menimpa file yang sekarang sudah tracked dengan isi
+                # berbeda (mungkin sudah dimodifikasi/commit oleh user).
+                if git ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; then
+                  if [[ ! -f "$rel" ]] || ! cmp -s "$restore_tmp/$relpath" "$rel"; then
+                    echo "::warning::Lewati restore '$rel': sekarang tracked dengan isi berbeda."
+                    continue
+                  fi
+                fi
+                mkdir -p "$(dirname "$rel")"
+                cp -a "$restore_tmp/$relpath" "$rel"
+              done < <(cd "$restore_tmp" && find . -type f -print0)
+              echo "Restored untracked-file progress (lintas run, tanpa menimpa file tracked)."
+            fi
           fi
+
+      - name: Check <freepi> marker
+        id: check-marker
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -f prompt.md ]]; then
+            echo "::error::prompt.md tidak ditemukan."
+            exit 1
+          fi
+
+          # Marker dipakai untuk gating (push) dan arah sesi (semua event):
+          #   <freepi>          -> mulai sesi baru
+          #   <freepi: ID>      -> lanjutkan sesi dengan id tersebut
+          # Push tanpa marker   -> job agent dilewati (skip, tanpa biaya)
+          # Dispatch tanpa marker -> tetap jalan, sesi dari cache/checkpoint
+          #                          (perilaku lama)
+          should_verify="1"
+          if grep -Eq '<freepi([[:space:]]*:[[:space:]]*[^>]*)?>' prompt.md; then
+            sid="$(sed -nE 's/.*<freepi[[:space:]]*:[[:space:]]*([^>]+)>.*/\1/p' prompt.md | tail -n1 | tr -d '[:space:]')"
+            if [[ -n "$sid" ]]; then
+              if [[ "$sid" =~ ^[A-Za-z0-9._-]+$ ]]; then
+                echo "FREEPI_SESSION_ID=$sid" >> "$GITHUB_ENV"
+                echo "::notice::Marker <freepi: $sid> ditemukan; run akan MELANJUTKAN sesi $sid."
+              else
+                echo "::error::Session id pada marker tidak valid: '$sid' (hanya huruf, angka, titik, strip, underscore)."
+                exit 1
+              fi
+            else
+              echo "FREEPI_FORCE_NEW_SESSION=1" >> "$GITHUB_ENV"
+              echo "::notice::Marker <freepi> ditemukan; run akan MEMULAI sesi baru."
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            echo "FREEPI_SKIP=1" >> "$GITHUB_ENV"
+            should_verify="0"
+            echo "::notice::Tidak ada marker <freepi> di prompt.md; job agent dilewati (skip). Tambahkan '<freepi>' untuk sesi baru atau '<freepi: SESSION_ID>' untuk melanjutkan sesi."
+          fi
+          echo "should_verify=$should_verify" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -160,6 +245,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Load free-pi configuration
+        if: env.FREEPI_SKIP != '1'
         shell: bash
         env:
           INPUT_MODEL: ${{ inputs.model }}
@@ -173,14 +259,14 @@ jobs:
           node .github/free-pi/config.mjs
 
       - name: Set up Java 17
-        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        if: env.ENABLE_ANDROID_EMULATOR == '1' && env.FREEPI_SKIP != '1'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Enable KVM hardware acceleration
-        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        if: env.ENABLE_ANDROID_EMULATOR == '1' && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -203,14 +289,14 @@ jobs:
           echo "Akses KVM untuk user runner sudah siap."
 
       - name: Cache Android system image
-        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        if: env.ENABLE_ANDROID_EMULATOR == '1' && env.FREEPI_SKIP != '1'
         uses: actions/cache@v4
         with:
           path: ${{ env.ANDROID_SDK_ROOT }}/system-images
           key: android-sysimg-${{ runner.os }}-api${{ env.ANDROID_API_LEVEL }}-v2
 
       - name: Install Android emulator & system image
-        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        if: env.ENABLE_ANDROID_EMULATOR == '1' && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -233,7 +319,7 @@ jobs:
           cat "$RUNNER_TEMP/emulator-accel-check.txt"
 
       - name: Create AVD
-        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        if: env.ENABLE_ANDROID_EMULATOR == '1' && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -267,7 +353,7 @@ jobs:
           grep -E '^(hw.ramSize|hw.keyboard|disk.dataPartition.size|hw.cpu.ncore)=' "$avd_config" || true
 
       - name: Boot Android emulator (background)
-        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        if: env.ENABLE_ANDROID_EMULATOR == '1' && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -346,7 +432,7 @@ jobs:
           sleep 5
 
       - name: Verify emulator for free-pi
-        if: env.ENABLE_ANDROID_EMULATOR == '1'
+        if: env.ENABLE_ANDROID_EMULATOR == '1' && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -387,7 +473,7 @@ jobs:
           echo "Emulator siap dipakai free-pi: adb, screencap, uiautomator dump."
 
       - name: Install pi
-        if: inputs.test_emulator_only != true
+        if: inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -404,7 +490,7 @@ jobs:
           exit 1
 
       - name: Configure the free-pi provider
-        if: inputs.test_emulator_only != true
+        if: inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -419,7 +505,7 @@ jobs:
           node .github/free-pi/account.mjs
 
       - name: Check free-pi recovery support
-        if: inputs.test_emulator_only != true
+        if: inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -434,7 +520,7 @@ jobs:
           node .github/free-pi/events.mjs status /dev/null
 
       - name: Resolve prompt
-        if: inputs.test_emulator_only != true
+        if: inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         shell: bash
         env:
           INPUT_PROMPT: ${{ inputs.prompt }}
@@ -457,7 +543,7 @@ jobs:
           echo "FREEPI_PROMPT_FILE=$resolved" >> "$GITHUB_ENV"
 
       - name: Run free-pi with session recovery
-        if: inputs.test_emulator_only != true
+        if: inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -466,11 +552,52 @@ jobs:
           echo "Project: scrape-agent (Node.js web & app scraping toolkit)"
           echo "Node: $(node --version) / npm: $(npm --version)"
           echo "Model: free-pi/${FREEPI_MODEL:-unknown} (thinking ${FREEPI_THINKING:-unknown})"
+          if [[ -n "${FREEPI_SESSION_ID:-}" ]]; then
+            echo "Resuming free-pi session: ${FREEPI_SESSION_ID}"
+          fi
 
           bash .github/scripts/run-free-pi-with-recovery.sh "$FREEPI_PROMPT_FILE"
 
+      # Session id (sesi baru maupun resume) dipublikasikan supaya bisa
+      # di-copy dari job summary lalu dipakai sebagai <freepi: id> di
+      # prompt.md untuk melanjutkan sesi pada run berikutnya.
+      - name: Publish session id
+        id: publish-session
+        if: always() && inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          recap_file="${FREEPI_RECAP_FILE:-ai-response-recap.txt}"
+          sid=""
+          if [[ -f "$recap_file" ]]; then
+            sid="$(sed -nE 's/^Session ID: (.+)$/\1/p' "$recap_file" | head -n1 | tr -d '[:space:]' || true)"
+          fi
+          if [[ -z "$sid" && -n "${FREEPI_SESSION_ID:-}" ]]; then
+            sid="$FREEPI_SESSION_ID"
+          fi
+          if [[ -n "$sid" ]]; then
+            echo "session_id=$sid" >> "$GITHUB_OUTPUT"
+          fi
+
+          summary_file="$GITHUB_STEP_SUMMARY"
+          # Tangani runner lokal tanpa GITHUB_STEP_SUMMARY.
+          [[ -f "$summary_file" ]] || summary_file=/dev/null
+          {
+            echo "## free-pi sesi dapat dilanjutkan"
+            echo ""
+            if [[ -f "$recap_file" ]]; then
+              echo "Status: $(sed -nE 's/^free-pi recovery result: (.+)$/\1/p' "$recap_file" | tail -n1 | tr -d '[:space:]' || true)" 
+            else
+              echo "Status: tidak ada ai-response-recap.txt ($recap_file)"
+            fi
+            echo ""
+            echo 'Untuk melanjutkan sesi ini pada run berikutnya, tempel marker ini di prompt.md:'
+            echo ""
+            printf '```\n<freepi: %s>\n```\n' "$sid"
+          } >> "$summary_file"
+
       - name: Collect changed files and recovery diagnostics
-        if: always()
+        if: always() && env.FREEPI_SKIP != '1'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -531,20 +658,32 @@ jobs:
           fi
 
       - name: Save free-pi session cache
-        if: always() && inputs.test_emulator_only != true
+        if: always() && inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.FREEPI_HOME }}
           key: freepi-session-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # Salinan kedua dengan key branch supaya run berikutnya (biasanya setelah
+      # marker <freepi: id> di prompt.md) bisa me-restore sesi lintas run.
+      # Kalau key branch sudah ada (run sebelumnya), save diabaikan — itu
+      # disengaja: cache branch menyimpan kondisi paling akhir yang sukses.
+      - name: Save free-pi session cache (branch)
+        if: always() && inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.FREEPI_HOME }}
+          key: freepi-session-${{ github.ref_name }}
+
       - name: Show remaining allowance
-        if: always() && inputs.test_emulator_only != true
+        if: always() && inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         env:
           FREEPI_TOKEN: ${{ secrets.FREEPI_TOKEN }}
         run: node .github/free-pi/account.mjs || true
 
       - name: Upload free-pi changes
-        if: always() && inputs.test_emulator_only != true
+        if: always() && inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         uses: actions/upload-artifact@v4
         with:
           name: freepi-output-${{ github.sha }}-${{ github.run_attempt }}
@@ -552,7 +691,7 @@ jobs:
           retention-days: 14
 
       - name: Upload free-pi recovery diagnostics
-        if: always()
+        if: always() && env.FREEPI_SKIP != '1'
         uses: actions/upload-artifact@v4
         with:
           name: freepi-recovery-${{ github.sha }}-${{ github.run_attempt }}
@@ -563,13 +702,18 @@ jobs:
   verify:
     name: Lint, Test & Scraper Smoke Check
     needs: freepi-run
-    if: inputs.test_emulator_only != true
+    # verify dijalankan untuk workflow_dispatch (selalu) dan untuk push yang
+    # memuat marker <freepi> / <freepi: id>; untuk push tanpa marker, output
+    # should_verify=false sehingga verify ikut dilewati (tidak ada hasil agent
+    # untuk diterapkan).
+    if: inputs.test_emulator_only != true && (github.event_name != 'push' || needs.freepi-run.outputs.should_verify == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       CI: "true"
+      FREEPI_SESSION_ID: ${{ needs.freepi-run.outputs.session_id }}
 
     steps:
       - name: Checkout code
@@ -701,6 +845,16 @@ jobs:
             echo "- Node: \`$(node --version)\`"
             echo "- File JS: \`$(git ls-files '*.js' '*.mjs' '*.cjs' | wc -l)\`"
             echo "- Log free-pi: artifact \`freepi-output-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT\`"
+            echo ""
+            echo "### Melanjutkan sesi free-pi"
+            echo ""
+            echo 'Untuk melanjutkan sesi ini di run berikutnya, tempel marker ini di prompt.md:'
+            echo ""
+            if [[ -n "${FREEPI_SESSION_ID:-}" ]]; then
+              printf '```\n<freepi: %s>\n```\n' "$FREEPI_SESSION_ID"
+            else
+              echo '_(Tidak ada session id — cek artifact freepi-recovery-* / ai-response-recap.txt)_'
+            fi
             echo ""
             echo "### Dependensi"
             echo '```'

@@ -39,8 +39,36 @@ env:
   ANDROID_EMULATOR_TIMEOUT_SECONDS: "900"
 
 jobs:
+  check-prompt:
+    name: Check prompt trigger
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Check prompt.md for <freebuff> marker
+        id: check
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ "${{ github.event_name }}" != "push" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Manual run: proceed."
+            exit 0
+          fi
+          if [[ -f prompt.md ]] && grep -Eq '<freebuff(:[[:space:]]*[^>]*)?>' prompt.md; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "prompt.md contains <freebuff> marker: proceed."
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "prompt.md has no <freebuff> marker; skipping automatic run."
+          fi
+
   freebuff-run:
     name: Freebuff Agent Run
+    needs: check-prompt
+    if: needs.check-prompt.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
 
@@ -479,7 +507,7 @@ jobs:
   verify:
     name: Lint, Test & Scraper Smoke Check
     needs: freebuff-run
-    if: inputs.test_emulator_only != true
+    if: inputs.test_emulator_only != true && needs.freebuff-run.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 

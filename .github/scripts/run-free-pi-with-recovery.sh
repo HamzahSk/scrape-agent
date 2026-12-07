@@ -71,8 +71,19 @@ printf '%s\n' "$base_sha" > "$checkpoint_dir/base-sha.txt"
 
 # Satu sesi per run; dipakai ulang oleh semua attempt (dan oleh re-run attempt
 # yang sama karena ikut disimpan di cache FREEPI_HOME).
+# Prioritas session id:
+#   1. FREEPI_SESSION_ID env (dari marker <freepi: id> di prompt.md, di-set
+#      oleh workflow "Check <freepi> marker") -> resume sesi lintas run.
+#   2. checkpoint freepi-#{run_id}-#{run_attempt} (resume dalam run yang sama).
+#   3. sesi baru freepi-#{run_id}-#{run_attempt}.
 session_id=""
-if [[ -s "$checkpoint_dir/session-id.txt" ]]; then
+if [[ -n "${FREEPI_SESSION_ID:-}" && "${FREEPI_FORCE_NEW_SESSION:-0}" != "1" ]]; then
+  session_id="$FREEPI_SESSION_ID"
+  if [[ ! "$session_id" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "::error::FREEPI_SESSION_ID tidak valid: '$session_id' (hanya huruf, angka, titik, strip, underscore)."
+    exit 2
+  fi
+elif [[ "${FREEPI_FORCE_NEW_SESSION:-0}" != "1" && -s "$checkpoint_dir/session-id.txt" ]]; then
   session_id="$(<"$checkpoint_dir/session-id.txt")"
 fi
 if [[ -z "$session_id" ]]; then
@@ -241,9 +252,19 @@ for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
       echo "===== free-pi attempt $attempt/$max_attempts: $mode ====="
     } | tee -a "$execution_log"
 
+    # Resume sesi: teruskan instruksi baru dari prompt_file (mis. perubahan
+    # prompt.md dengan marker <freepi: id>) BERSAMA recovery instruction, supaya
+    # model tidak mulai dari nol tapi tahu apa yang diminta sekarang.
+    resume_full_prompt="$(cat "$prompt_file" 2>/dev/null || true)"
+    if [[ -n "$resume_full_prompt" ]]; then
+      resume_input="RESUMED TASK (dari prompt.md / prompt input run ini):\n\n${resume_full_prompt}\n\n---\n\n${recovery_prompt}"
+    else
+      resume_input="$recovery_prompt"
+    fi
+
     set +e
     timeout --signal=TERM --kill-after=30s "${attempt_timeout_minutes}m" \
-      pi "${pi_args[@]}" "$recovery_prompt" 2>&1 | tee "$attempt_log"
+      pi "${pi_args[@]}" "$resume_input" 2>&1 | tee "$attempt_log"
     pipeline_status=("${PIPESTATUS[@]}")
     set -e
   else

@@ -1,8 +1,11 @@
-Unduh aplikasi ini pake chromium atau emulator 
-https://play.google.com/store/apps/details?id=com.vyroai.aiart
+lakukan scrape website temporary mail ini menggunakan chromium 
 
-jika tidak bisa dari play store, coba dari website lain, cari package yang sama
+https://mail.chatgpt.org.uk/
 
-lalu lakukan analisis network aplikasi melalui emulator android, lalu bikin scraper nya, pastikan endpoint nya beneran bsia berfungsi, bisa membuat gambar, pilih jenis art dll tanpa login. jika tidak bisa tanpa login, coba gunakan metode temporary mail untuk login nya.
+analisis struktur melalui devtools network, cek endpoint, respon, dan request nya. lalu buat scrape dengan struktur yang mirip seperti yang ada di folder scrapers . 
 
-hasil scraper nya nanti itu seperti contoh pada folder /scrapers. 
+pastikan scraper nya bisa berfungsi secara normal, bisa membuat email, costum domain dan nama, stream inbox, dll sebagainya. 
+
+tetap buat scrape meskipun gagal
+
+<freebuff>

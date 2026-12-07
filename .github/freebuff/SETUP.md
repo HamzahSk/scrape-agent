@@ -145,9 +145,13 @@ dengan mengetik `/model` di terminal, atau dari
 Ubah `prompt.md` di root repo, commit, lalu push ke `main`. Isi file itu dipakai
 langsung sebagai prompt agent (`push` dengan `paths: [prompt.md]`).
 
+- Run otomatis hanya terjadi jika `prompt.md` memuat marker `<freebuff>` atau
+  `<freebuff: <session-id>` (untuk melanjutkan sesi). Tanpa marker, push diabaikan.
 - Hanya perubahan `prompt.md` yang memicu run.
 - Pada trigger push, emulator Android ikut boot.
 - `prompt.md` kosong = run gagal dengan pesan jelas.
+- Hasil akhir (`ai-response-recap.txt`) memuat `Session ID:` yang bisa disalin ke
+  marker `<freebuff: <id>>` untuk melanjutkan sesi pada run berikutnya.
 
 ### Manual
 
