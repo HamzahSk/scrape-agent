@@ -10,6 +10,8 @@
  *   node src/index.js snaptik --input "https://vt.tiktok.com/xxxx" --audio --download out/audio.mp3
  *   node src/index.js chatgpt --input "Halo, jelaskan singkat Node.js"
  *   node src/index.js chatgpt --input "Halo" --model auto --stream
+ *   node src/index.js chatgpt-web --cookie-file data/chatgpt-cookies.txt --input "Halo" --json
+ *   node src/index.js chatgpt-web --cookie-file data/chatgpt-cookies.txt --action image --input "kucing oranye" --image-out out/kucing.png
  *   node src/index.js scribd --input "nodejs" --limit 5
  *   node src/index.js scribd --input "https://www.scribd.com/document/123/Judul" --json
  *   node src/index.js gptmail --name demo --domain swiftotter.cyou
@@ -45,7 +47,15 @@ Opsi:
       --stream-timeout <ms> Timeout stream ChatGPT, default 180000
       --model <slug>      Model ChatGPT, default auto
       --stream            Tampilkan delta streaming ke stderr
-      --action <mode>     Aksi Scribd: search, read, metadata, download
+      --cookie <header>   Cookie sesi chatgpt.com ("a=1; b=2") untuk chatgpt-web
+      --cookie-file <f>   File cookie Netscape untuk chatgpt-web (env CHATGPT_COOKIE_FILE)
+      --save-cookies      Tulis balik cookie hasil rotasi ke --cookie-file (default aktif)
+      --session-file <f>  Simpan/lanjutkan conversation_id chatgpt-web antar proses
+      --conversation <id> Lanjutkan percakapan chatgpt-web dengan id ini
+      --file <paths>      Lampiran chatgpt-web, pisahkan dengan koma
+      --image-out <f>     Simpan gambar hasil aksi image/edit-image chatgpt-web
+      --action <mode>     Aksi: Scribd (search, read, metadata, download) atau
+                          chatgpt-web (chat, me, models, conversations, read, upload, image, edit-image)
       --limit <n>         Jumlah hasil pencarian Scribd, default 10
       --page <n>          Halaman hasil pencarian Scribd
       --preview-chars <n> Batas karakter preview dokumen Scribd
@@ -91,6 +101,15 @@ async function main(argv) {
       duration: { type: 'string' },
       'max-events': { type: 'string' },
       'stream-idle': { type: 'string' },
+      cookie: { type: 'string' },
+      'cookie-file': { type: 'string' },
+      'save-cookies': { type: 'boolean', default: true },
+      'session-file': { type: 'string' },
+      conversation: { type: 'string' },
+      file: { type: 'string' },
+      'image-out': { type: 'string' },
+      'access-token': { type: 'string' },
+      'web-search': { type: 'boolean', default: false },
       serial: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
