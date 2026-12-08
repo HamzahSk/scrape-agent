@@ -25,6 +25,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Dipakai untuk menghapus cache sesi lama ("Purge stale Freebuff session caches").
+  actions: write
 
 env:
   FREEBUFF_CLI_VERSION: "latest"
@@ -93,15 +95,85 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Resolve Freebuff session marker
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # Aturan sesi:
+          #   <freebuff: ID> -> LANJUTKAN sesi ID tersebut (satu-satunya cara)
+          #   <freebuff> / tanpa marker -> sesi BARU, sesi lama dibersihkan
+          sid=""
+          if [[ -f prompt.md ]]; then
+            sid="$(grep -oE '<freebuff:[[:space:]]*[^>]+>' prompt.md 2>/dev/null | head -n1 \
+              | sed -E 's/<freebuff:[[:space:]]*//;s/>$//' | tr -d '[:space:]' || true)"
+          fi
+
+          if [[ -n "$sid" ]]; then
+            if [[ ! "$sid" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::Session id pada marker <freebuff: $sid> tidak valid (hanya huruf, angka, titik, strip, underscore)."
+              exit 1
+            fi
+            echo "FREEBUFF_CACHE_TAG=$sid" >> "$GITHUB_ENV"
+            echo "::notice::Marker <freebuff: $sid> ditemukan; run akan MELANJUTKAN sesi $sid."
+          else
+            {
+              echo "FREEBUFF_CACHE_TAG=new-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+            } >> "$GITHUB_ENV"
+            echo "::notice::Tidak ada session id pada prompt; run akan MEMULAI sesi baru dan membersihkan sesi lama."
+          fi
+
       - name: Restore Freebuff session cache
         uses: actions/cache/restore@v4
         with:
           path: |
             ${{ env.FREEBUFF_HOME }}/projects
             ${{ env.FREEBUFF_HOME }}/recovery-checkpoint
-          key: freebuff-session-${{ github.run_id }}-${{ github.run_attempt }}
+          # Tag = session id dari marker <freebuff: id>, atau new-<run>-<attempt>
+          # untuk sesi baru. Sesi baru tidak akan pernah match cache sesi lama.
+          key: freebuff-session-${{ env.FREEBUFF_CACHE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            freebuff-session-${{ github.run_id }}-
+            freebuff-session-${{ env.FREEBUFF_CACHE_TAG }}-
+
+      - name: Purge stale Freebuff session caches
+        # Saat sesi BARU, cache sesi lama di ref ini tidak dipakai lagi, jadi
+        # dihapus supaya tidak menumpuk dan tidak pernah ikut ter-restore.
+        if: startsWith(env.FREEBUFF_CACHE_TAG, 'new-')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          api="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/caches"
+          keep_prefix="freebuff-session-${FREEBUFF_CACHE_TAG}-"
+
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "::warning::jq tidak tersedia; purge cache sesi dilewati."
+            exit 0
+          fi
+
+          mapfile -t rows < <(
+            curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$api?per_page=100" \
+              | jq -r '.actions_caches[]? | [.id, .key, (.ref // "")] | @tsv' || true
+          )
+
+          deleted=0
+          for row in "${rows[@]}"; do
+            [[ -z "$row" ]] && continue
+            cache_id="${row%%$'\t'*}"
+            rest="${row#*$'\t'}"
+            cache_key="${rest%%$'\t'*}"
+            cache_ref="${rest#*$'\t'}"
+            [[ "$cache_key" == freebuff-session-* ]] || continue
+            [[ "$cache_ref" == "$GITHUB_REF" ]] || continue
+            [[ "$cache_key" == "$keep_prefix"* ]] && continue
+            if curl -fsS -X DELETE -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$api/$cache_id" >/dev/null; then
+              deleted=$((deleted + 1))
+            fi
+          done
+          echo "Cache sesi lama dihapus: $deleted"
 
       - name: Restore worktree checkpoint
         shell: bash
@@ -485,7 +557,7 @@ jobs:
           path: |
             ${{ env.FREEBUFF_HOME }}/projects
             ${{ env.FREEBUFF_HOME }}/recovery-checkpoint
-          key: freebuff-session-${{ github.run_id }}-${{ github.run_attempt }}
+          key: freebuff-session-${{ env.FREEBUFF_CACHE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload Freebuff changes
         if: always() && inputs.test_emulator_only != true

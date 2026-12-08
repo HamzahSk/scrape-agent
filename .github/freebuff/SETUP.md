@@ -146,12 +146,20 @@ Ubah `prompt.md` di root repo, commit, lalu push ke `main`. Isi file itu dipakai
 langsung sebagai prompt agent (`push` dengan `paths: [prompt.md]`).
 
 - Run otomatis hanya terjadi jika `prompt.md` memuat marker `<freebuff>` atau
-  `<freebuff: <session-id>` (untuk melanjutkan sesi). Tanpa marker, push diabaikan.
+  `<freebuff: <session-id>>` (untuk melanjutkan sesi). Tanpa marker, push diabaikan.
 - Hanya perubahan `prompt.md` yang memicu run.
 - Pada trigger push, emulator Android ikut boot.
 - `prompt.md` kosong = run gagal dengan pesan jelas.
 - Hasil akhir (`ai-response-recap.txt`) memuat `Session ID:` yang bisa disalin ke
   marker `<freebuff: <id>>` untuk melanjutkan sesi pada run berikutnya.
+
+**Aturan sesi:** resume **hanya** terjadi kalau prompt memuat session id
+(`<freebuff: ID>`). Tanpa session id — `<freebuff>` kosong atau
+`workflow_dispatch` tanpa marker — run selalu **memulai sesi baru**: riwayat chat
+lama di `$FREEBUFF_HOME/projects` dan checkpoint sesi lama dibersihkan, cache
+`freebuff-session-*` lama di ref tersebut dihapus, dan TUI dijalankan tanpa
+`--continue`. Cache sesi hanya di-restore dengan tag session id yang sama
+(step `Resolve Freebuff session marker`).
 
 ### Manual
 

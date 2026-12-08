@@ -69,25 +69,38 @@ if [[ -z "$base_sha" ]]; then
 fi
 printf '%s\n' "$base_sha" > "$checkpoint_dir/base-sha.txt"
 
-# Satu sesi per run; dipakai ulang oleh semua attempt (dan oleh re-run attempt
-# yang sama karena ikut disimpan di cache FREEPI_HOME).
-# Prioritas session id:
-#   1. FREEPI_SESSION_ID env (dari marker <freepi: id> di prompt.md, di-set
-#      oleh workflow "Check <freepi> marker") -> resume sesi lintas run.
-#   2. checkpoint freepi-#{run_id}-#{run_attempt} (resume dalam run yang sama).
-#   3. sesi baru freepi-#{run_id}-#{run_attempt}.
+# Satu sesi per run; dipakai ulang oleh semua attempt dalam run yang sama.
+# Aturan (lihat .github/workflows/free-pi.yml "Check <freepi> marker"):
+#   - Ada marker <freepi: id> di prompt  -> resume sesi itu (satu-satunya cara).
+#   - Selain itu (marker <freepi> atau tanpa marker) -> sesi BARU: sesi lama
+#     dibersihkan dari cache lokal/checkpoint dan id baru dibuat.
+# Tidak ada lagi fallback ke checkpoint session-id.txt, karena itu yang membuat
+# run tanpa session id ikut melanjutkan sesi run sebelumnya.
 session_id=""
-if [[ -n "${FREEPI_SESSION_ID:-}" && "${FREEPI_FORCE_NEW_SESSION:-0}" != "1" ]]; then
+if [[ "${FREEPI_FORCE_NEW_SESSION:-0}" != "1" && -n "${FREEPI_SESSION_ID:-}" ]]; then
   session_id="$FREEPI_SESSION_ID"
   if [[ ! "$session_id" =~ ^[A-Za-z0-9._-]+$ ]]; then
     echo "::error::FREEPI_SESSION_ID tidak valid: '$session_id' (hanya huruf, angka, titik, strip, underscore)."
     exit 2
   fi
-elif [[ "${FREEPI_FORCE_NEW_SESSION:-0}" != "1" && -s "$checkpoint_dir/session-id.txt" ]]; then
-  session_id="$(<"$checkpoint_dir/session-id.txt")"
 fi
+
 if [[ -z "$session_id" ]]; then
-  session_id="freepi-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+  # Sesi baru: buang transcript sesi lama + checkpoint milik sesi lama supaya
+  # tidak ada yang bisa di-resume dan cache tidak menumpuk.
+  if [[ -d "$FREEPI_HOME/sessions" ]]; then
+    find "$FREEPI_HOME/sessions" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    echo "Sesi lama dibersihkan dari cache: $FREEPI_HOME/sessions"
+  fi
+  rm -f "$checkpoint_dir/session-id.txt" \
+        "$checkpoint_dir/worktree.patch" \
+        "$checkpoint_dir/untracked-files.tar.gz" \
+        "$checkpoint_dir/untracked-files.list" 2>/dev/null || true
+
+  session_id="freepi-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$(date -u +%Y%m%dT%H%M%SZ)"
+  echo "Memulai sesi baru: $session_id"
+else
+  echo "Melanjutkan sesi: $session_id"
 fi
 printf '%s\n' "$session_id" > "$checkpoint_dir/session-id.txt"
 

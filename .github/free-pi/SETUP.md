@@ -122,6 +122,14 @@ bila `prompt.md` memuat salah satu marker:
 | `<freepi: SESSION_ID>` | Lanjutkan sesi dengan id tersebut (resume lintas run) |
 | *(tidak ada marker)* | Push **tidak menjalankan agent** sama sekali — tanpa biaya/kuota, tapi juga tanpa verify |
 
+> **Aturan sesi:** resume **hanya** terjadi kalau prompt benar-benar memuat
+> `SESSION_ID` (`<freepi: ID>`). Tanpa session id — baik `prompt.md` berisi
+> `<freepi>` kosong maupun `workflow_dispatch` tanpa marker — run selalu
+> **memulai sesi baru**: cache sesi lama tidak di-restore, transcript lama di
+> `$FREEPI_HOME/sessions` dibersihkan, dan cache `freepi-session-*` lama di ref
+> itu dihapus. Jadi tidak ada lagi run yang “nyangkut” melanjutkan sesi
+> sebelumnya tanpa diminta.
+
 Marker bisa ditaruh di komentar `#` atau di mana pun di dalam file.
 `<freepi: SESSION_ID>` membuat run melanjutkan sesi yang sama persis (konteks
 percakapan + worktree dari cache branch), jadi kamu bisa bekerja berkali-kali
@@ -145,6 +153,7 @@ langsung di-copy; id yang sama juga ada di `ai-response-recap.txt`
 UI: **Actions → free-pi Scraper Developer → Run workflow**.
 
 - `prompt` kosong = pakai `prompt.md`; isi untuk override sekali jalan.
+  Tanpa `<freepi: ID>` di prompt, run dimulai sebagai **sesi baru**.
 - `model`, `thinking`, `tools` kosong = pakai `config.json`.
 - `with_emulator`: centang untuk boot emulator Android (default: tidak, karena
   `sdkmanager` + boot AVD makan ~10 menit).
@@ -173,18 +182,26 @@ summary, termasuk blok `<freepi: ID>` untuk melanjutkan sesi pada run berikutnya
 
 `.github/scripts/run-free-pi-with-recovery.sh`:
 
-1. Satu sesi `pi` per run (`freepi-<run_id>-<run_attempt>`), disimpan di
-   `$FREEPI_HOME/sessions` lewat `--session-dir` dan di-cache `actions/cache`
-   (`freepi-session-<run_id>-<run_attempt>`).
-2. Setiap attempt menjalankan `pi --print --mode json` dengan timeout.
-3. Event stream dibaca `.github/free-pi/events.mjs`: attempt dianggap gagal jika
+1. Resume vs sesi baru ditentukan di satu tempat
+   (`.github/workflows/free-pi.yml`, step `Check <freepi> marker`):
+   - `<freepi: ID>` → `FREEPI_SESSION_ID=ID`, cache tag `ID` (hanya cache milik
+     sesi itu yang di-restore, ambil yang terbaru).
+   - `<freepi>` / tanpa marker → `FREEPI_FORCE_NEW_SESSION=1`, cache tag
+     `new-<run_id>-<run_attempt>` yang tidak pernah match cache lama, plus step
+     `Purge stale free-pi session caches` menghapus cache `freepi-session-*` lama
+     di ref tersebut.
+2. `run-free-pi-with-recovery.sh` memakai sesi `pi` yang sama untuk semua attempt
+   dalam run (disimpan di `$FREEPI_HOME/sessions` lewat `--session-dir`). Untuk
+   sesi baru, transcript lama di folder itu ikut dibersihkan lebih dulu.
+3. Setiap attempt menjalankan `pi --print --mode json` dengan timeout.
+4. Event stream dibaca `.github/free-pi/events.mjs`: attempt dianggap gagal jika
    `agent_settled` tidak muncul, `aborted: true`, ada event error, exit code ≠ 0,
    atau pesan terakhir memuat penolakan content/safety policy.
-4. Attempt berikutnya melanjutkan **sesi yang sama** (`--session-id`) dengan prompt
+5. Attempt berikutnya melanjutkan **sesi yang sama** (`--session-id`) dengan prompt
    pemulihan, plus backoff `retryBaseSeconds` → `retryMaxSeconds`.
-5. Setiap attempt men-checkpoint worktree (`git diff --binary` + tar untracked) ke
-   `$FREEPI_HOME/recovery-checkpoint`; job me-restore checkpoint di awal sehingga
-   re-run tidak mulai dari nol.
+6. Setiap attempt men-checkpoint worktree (`git diff --binary` + tar untracked) ke
+   `$FREEPI_HOME/recovery-checkpoint`; job me-restore checkpoint di awal saat
+   resume, sehingga re-run tidak mulai dari nol.
 
 ## Kenapa pakai `pi`, bukan `free-pi-cli`
 

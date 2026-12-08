@@ -85,6 +85,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Dipakai untuk menghapus cache sesi lama ("Purge stale session caches").
+  actions: write
 
 env:
   PI_CLI_VERSION: "latest"
@@ -129,15 +131,60 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Restore free-pi session cache
+        if: env.FREEPI_SKIP != '1'
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.FREEPI_HOME }}
-          key: freepi-session-${{ github.run_id }}-${{ github.run_attempt }}
-          # restore-keys kedua memungkinkan resume sesi lintas run di branch yang
-          # sama (session id dari marker <freepi: id> di prompt.md).
+          # Key memuat tag sesi:
+          #   <session id>          -> resume: prefix match mengambil cache terbaru
+          #                            milik sesi itu saja
+          #   new-<run>-<attempt>   -> sesi baru: key ini tidak akan pernah match,
+          #                            jadi cache sesi lama tidak di-restore
+          key: freepi-session-${{ env.FREEPI_CACHE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            freepi-session-${{ github.run_id }}-
-            freepi-session-${{ github.ref_name }}
+            freepi-session-${{ env.FREEPI_CACHE_TAG }}-
+
+      - name: Purge stale free-pi session caches
+        # Saat sesi BARU, cache sesi lama di ref ini tidak dipakai lagi, jadi
+        # dihapus supaya tidak menumpuk dan tidak pernah ikut ter-restore.
+        if: env.FREEPI_SKIP != '1' && env.FREEPI_SESSION_ID == ''
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          api="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/caches"
+          keep_prefix="freepi-session-${FREEPI_CACHE_TAG}-"
+
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "::warning::jq tidak tersedia; purge cache sesi dilewati."
+            exit 0
+          fi
+
+          mapfile -t rows < <(
+            curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$api?per_page=100" \
+              | jq -r '.actions_caches[]? | [.id, .key, (.ref // "")] | @tsv' || true
+          )
+
+          deleted=0
+          for row in "${rows[@]}"; do
+            [[ -z "$row" ]] && continue
+            cache_id="${row%%$'\t'*}"
+            rest="${row#*$'\t'}"
+            cache_key="${rest%%$'\t'*}"
+            cache_ref="${rest#*$'\t'}"
+            [[ "$cache_key" == freepi-session-* ]] || continue
+            [[ "$cache_ref" == "$GITHUB_REF" ]] || continue
+            [[ "$cache_key" == "$keep_prefix"* ]] && continue
+            if curl -fsS -X DELETE -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$api/$cache_id" >/dev/null; then
+              deleted=$((deleted + 1))
+            fi
+          done
+          echo "Cache sesi lama dihapus: $deleted"
+          echo "Session cache yang dipertahankan: ${keep_prefix}*"
 
       - name: Restore worktree checkpoint
         shell: bash
@@ -211,31 +258,45 @@ jobs:
             exit 1
           fi
 
-          # Marker dipakai untuk gating (push) dan arah sesi (semua event):
-          #   <freepi>          -> mulai sesi baru
-          #   <freepi: ID>      -> lanjutkan sesi dengan id tersebut
-          # Push tanpa marker   -> job agent dilewati (skip, tanpa biaya)
-          # Dispatch tanpa marker -> tetap jalan, sesi dari cache/checkpoint
-          #                          (perilaku lama)
+          # Aturan sesi (berlaku untuk SEMUA event):
+          #   <freepi: ID>  -> LANJUTKAN sesi ID tersebut (satu-satunya cara resume)
+          #   <freepi>      -> sesi BARU
+          #   tanpa marker  -> sesi BARU (dispatch tetap jalan; push di-skip)
+          #
+          # Tanpa session id eksplisit TIDAK ADA resume: cache sesi lama tidak
+          # di-restore (tag cache unik per run), file sesi lama dibersihkan oleh
+          # run-free-pi-with-recovery.sh, dan cache sesi lama dihapus ke langkah
+          # "Purge stale session caches". Jadi run tidak lagi "nyangkut" di sesi
+          # sebelumnya saat prompt tidak memuat session id.
           should_verify="1"
+          marker_present="no"
+          sid=""
           if grep -Eq '<freepi([[:space:]]*:[[:space:]]*[^>]*)?>' prompt.md; then
-            sid="$(sed -nE 's/.*<freepi[[:space:]]*:[[:space:]]*([^>]+)>.*/\1/p' prompt.md | tail -n1 | tr -d '[:space:]')"
-            if [[ -n "$sid" ]]; then
-              if [[ "$sid" =~ ^[A-Za-z0-9._-]+$ ]]; then
-                echo "FREEPI_SESSION_ID=$sid" >> "$GITHUB_ENV"
-                echo "::notice::Marker <freepi: $sid> ditemukan; run akan MELANJUTKAN sesi $sid."
-              else
-                echo "::error::Session id pada marker tidak valid: '$sid' (hanya huruf, angka, titik, strip, underscore)."
-                exit 1
-              fi
+            marker_present="yes"
+            sid="$(sed -nE 's/.*<freepi[[:space:]]*:[[:space:]]*([^>]+)>.*/\1/p' prompt.md | tail -n1 | tr -d '[:space:]' || true)"
+          fi
+
+          if [[ -n "$sid" ]]; then
+            if [[ "$sid" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              {
+                echo "FREEPI_SESSION_ID=$sid"
+                echo "FREEPI_CACHE_TAG=$sid"
+              } >> "$GITHUB_ENV"
+              echo "::notice::Marker <freepi: $sid> ditemukan; run akan MELANJUTKAN sesi $sid."
             else
-              echo "FREEPI_FORCE_NEW_SESSION=1" >> "$GITHUB_ENV"
-              echo "::notice::Marker <freepi> ditemukan; run akan MEMULAI sesi baru."
+              echo "::error::Session id pada marker tidak valid: '$sid' (hanya huruf, angka, titik, strip, underscore)."
+              exit 1
             fi
-          elif [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+          elif [[ "$marker_present" == "no" && "$GITHUB_EVENT_NAME" == "push" ]]; then
             echo "FREEPI_SKIP=1" >> "$GITHUB_ENV"
             should_verify="0"
             echo "::notice::Tidak ada marker <freepi> di prompt.md; job agent dilewati (skip). Tambahkan '<freepi>' untuk sesi baru atau '<freepi: SESSION_ID>' untuk melanjutkan sesi."
+          else
+            {
+              echo "FREEPI_FORCE_NEW_SESSION=1"
+              echo "FREEPI_CACHE_TAG=new-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            } >> "$GITHUB_ENV"
+            echo "::notice::Tidak ada session id pada prompt; run akan MEMULAI sesi baru dan membersihkan sesi lama."
           fi
           echo "should_verify=$should_verify" >> "$GITHUB_OUTPUT"
 
@@ -658,23 +719,15 @@ jobs:
           fi
 
       - name: Save free-pi session cache
+        # Key memakai tag sesi yang sama dengan restore, jadi run berikutnya bisa
+        # me-restore sesi ini HANYA jika prompt memuat <freepi: SESSION_ID> yang
+        # sama. Sesi baru memakai tag new-*, sehingga cache sesi lama tidak ikut
+        # dipakai (dan sudah dihapus oleh langkah purge).
         if: always() && inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.FREEPI_HOME }}
-          key: freepi-session-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # Salinan kedua dengan key branch supaya run berikutnya (biasanya setelah
-      # marker <freepi: id> di prompt.md) bisa me-restore sesi lintas run.
-      # Kalau key branch sudah ada (run sebelumnya), save diabaikan — itu
-      # disengaja: cache branch menyimpan kondisi paling akhir yang sukses.
-      - name: Save free-pi session cache (branch)
-        if: always() && inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.FREEPI_HOME }}
-          key: freepi-session-${{ github.ref_name }}
+          key: freepi-session-${{ env.FREEPI_CACHE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Show remaining allowance
         if: always() && inputs.test_emulator_only != true && env.FREEPI_SKIP != '1'

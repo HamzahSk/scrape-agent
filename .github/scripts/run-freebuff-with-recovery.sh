@@ -122,9 +122,26 @@ export TERM="${TERM:-xterm-256color}"
 checkpoint_dir="$config_dir/recovery-checkpoint"
 mkdir -p "$checkpoint_dir"
 
+# Aturan sesi (sama dengan free-pi):
+#   - Ada marker <freebuff: ID> di prompt -> resume sesi itu (satu-satunya cara).
+#   - Marker <freebuff> atau tanpa marker   -> sesi BARU, dan riwayat sesi lama
+#     dibersihkan supaya tidak ikut terpakai.
+# Fallback ke checkpoint session-id.txt DIHAPUS: itu yang membuat run tanpa
+# session id masih melanjutkan sesi run sebelumnya.
 session_id="$requested_session_id"
-if [[ -z "$session_id" && -s "$checkpoint_dir/session-id.txt" ]]; then
-  session_id="$(<"$checkpoint_dir/session-id.txt")"
+if [[ -z "$session_id" ]]; then
+  # Sesi baru: buang riwayat chat lama + checkpoint lama dari cache.
+  if [[ -d "$config_dir/projects" ]]; then
+    rm -rf "$config_dir/projects"
+    echo "Riwayat sesi lama dibersihkan: $config_dir/projects"
+  fi
+  rm -f "$checkpoint_dir/session-id.txt" \
+        "$checkpoint_dir/worktree.patch" \
+        "$checkpoint_dir/untracked-files.tar.gz" \
+        "$checkpoint_dir/untracked-files.list" 2>/dev/null || true
+  echo "Memulai sesi freebuff baru (tanpa resume)."
+else
+  echo "Melanjutkan sesi freebuff: $session_id"
 fi
 
 base_sha="${FREEBUFF_BASE_SHA:-}"
