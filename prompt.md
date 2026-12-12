@@ -1,10 +1,10 @@
 
 Coba lakukan scraping web ini menggunakan chromium 
-https://www.xvideos.com/
+https://xhamster.com
 
 ambil semua konten nya, secara lengkap, konten beranda, konten rekomendasi, pencarian video, detail, streaming, dll sebagainya 
 
-tambahkan cookie juga jadi bisa mode straight, gay, lesbian dll 
+tambahkan cookie juga jadi bisa mode straight, gay, transgender 
 
 Pastika fiturnya lengkap, lakukan analisis network devtools untuk hasil yang akurat.
 Hasil akhirnya diharapkan mempunyai struktur yang seperti file youtube-toolkit.js
