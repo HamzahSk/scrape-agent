@@ -1,16 +1,8 @@
+Unduh aplikasi ini pake chromium 
+https://apkpure.com/id/melolo-short-movie-tv/com.worldance.drama/amp
 
-Coba lakukan scraping web ini menggunakan chromium 
-https://xhamster.com
+lalu lakukan analisis network aplikasi melalui emulator android, lalu bikin scraper nya, pastikan endpoint nya beneran bsia berfungsi, bisa untuk streaming drama secara lengkap, dengan metadata lengkap, rekomendasi, pencarian, detail, episode, stream dll
 
-ambil semua konten nya, secara lengkap, konten beranda, konten rekomendasi, pencarian video, detail, streaming, dll sebagainya 
-
-tambahkan cookie juga jadi bisa mode straight, gay, transgender 
-
-Pastika fiturnya lengkap, lakukan analisis network devtools untuk hasil yang akurat.
-Hasil akhirnya diharapkan mempunyai struktur yang seperti file youtube-toolkit.js
-
-jadi pastikan scraper nya berdiri sendiri, jadi cukup 1 file, agar bisa di pake di project manapun, pastikan juga bisa dipakai tanpa chromium. tetap buat filenya meskipun gagal, aku bisa cek di terminal .
-
-pastikan scraper nya beneran berfungsi dan format yang dihasilkan itu rapi. pastikan stream berfungsi, pastikan ada rekomendasi video dll sebagainya secara lengkap 
+hasil scraper nya nanti itu seperti contoh pada folder /scrapers
 
 <freebuff>
