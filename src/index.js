@@ -56,7 +56,10 @@ Opsi:
       --image-out <f>     Simpan gambar hasil aksi image/edit-image chatgpt-web
       --action <mode>     Aksi: Scribd (search, read, metadata, download) atau
                           chatgpt-web (chat, me, models, conversations, read, upload, image, edit-image)
-      --limit <n>         Jumlah hasil pencarian Scribd, default 10
+      --limit <n>         Jumlah hasil pencarian, default 10
+      --episode <n>       Nomor episode Melolo untuk --action stream/download
+      --signed-headers <json> Header tanda tangan Melolo (x-argus, x-gorgon, ...)
+      --model-file <file> Payload video_model Melolo yang sudah diambil (JSON)
       --page <n>          Halaman hasil pencarian Scribd
       --preview-chars <n> Batas karakter preview dokumen Scribd
       --name <prefix>     Nama/prefix email GPTMail, mis. demo atau demo.test
@@ -110,6 +113,11 @@ async function main(argv) {
       'image-out': { type: 'string' },
       'access-token': { type: 'string' },
       'web-search': { type: 'boolean', default: false },
+      episode: { type: 'string' },
+      'signed-headers': { type: 'string' },
+      'model-file': { type: 'string' },
+      'download-timeout': { type: 'string' },
+      'max-download-bytes': { type: 'string' },
       serial: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },

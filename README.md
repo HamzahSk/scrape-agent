@@ -11,7 +11,7 @@ dan memakai Chromium (Playwright) serta emulator Android (adb + uiautomator) unt
 | Runtime | Node.js 22, ESM (`"type": "module"`) |
 | Web dinamis | Playwright (Chromium) |
 | Web statis / API | `fetch` + cheerio |
-| Scraper standalone | `snaptik-toolkit.js`, `chatgpt-toolkit.js` (Node `fetch` + stream, tanpa Chromium) |
+| Scraper standalone | `snaptik-toolkit.js`, `chatgpt-toolkit.js`, `melolo-toolkit.js` (Node `fetch` + stream, tanpa Chromium) |
 | Aplikasi Android | `adb`, `uiautomator dump`, `screencap` |
 | Test | `node --test` |
 | CI | GitHub Actions (`ubuntu-24.04`, KVM untuk emulator) |
@@ -31,6 +31,7 @@ src/
     android-settings.js contoh scraper app via adb
     snaptik.js        adapter registry untuk snaptik-toolkit.js
     chatgpt.js        adapter registry untuk chatgpt-toolkit.js
+    melolo.js         adapter registry untuk melolo-toolkit.js
 tests/                node --test
 scripts/lint.js       lint tanpa dependency
 prompt.md             instruksi tugas untuk agent (Codex atau free-pi)
@@ -39,6 +40,7 @@ scrapers/
   snaptik-toolkit.js  scraper TikTok/SnapTik standalone
   chatgpt-toolkit.js  scraper ChatGPT Android anonim standalone
   gptmail-toolkit.js  scraper temporary mail GPTMail standalone
+  melolo-toolkit.js   scraper aplikasi Melolo (drama) standalone
 ```
 
 ## Perintah lokal
@@ -57,6 +59,8 @@ npm run chatgpt -- --input "Halo" --model auto --stream
 npm run gptmail -- --action domains
 npm run gptmail -- --name demo --domain swiftotter.cyou --json
 npm run gptmail -- --action stream --input "demo@swiftotter.cyou" --duration 60000
+npm start -- melolo --action detail --input 7714910958103055365 --json
+npm start -- melolo --input billionaire --action search --json
 ```
 
 Scraper baru cukup tambah file di `src/sites/`:
@@ -263,6 +267,62 @@ Envelope hasil mengikuti pola scraper lain:
 Aksi CLI: `domains`, `inbox` (default), `stream`, `read`, `delete`, `clear`, `stats`,
 `identity`. Email disimpan sekitar 24 jam; API key hanya melayani domain publik, bukan
 domain privat/members-only.
+
+## Melolo Android standalone
+
+`scrapers/melolo-toolkit.js` memakai API aplikasi Melolo `5.5.6`
+(`com.worldance.drama`, host `https://api.tmtreader.com`). Hasil analisis trafik
+emulator (mitmproxy + patch `res/xml` network security config):
+
+1. `GET /i18n_novel/search/page/v1/` — pencarian buku/serial.
+2. `GET /i18n_novel/search/suggest/v1/` — saran kata kunci.
+3. `GET /i18n_novel/bookmall/tab/v1/` — tab dan sel beranda (judul, id sel).
+4. `GET /i18n_novel/book/category/list/v1/` — kategori (Romance, Billionaire, ...).
+5. `GET /i18n_novel/ugc/comment/book/list/v1/` — komentar serial.
+6. `POST /novel/player/video_detail/v1/` — metadata serial + daftar episode
+   (`vid`, `vid_index`, `duration`, cover). Parameter `series_id` = `book_id`.
+7. `POST /novel/player/multi_video_detail/v1/` — detail banyak serial sekaligus.
+8. `POST /novel/player/video_model/v1/` — URL MP4 bertanda tangan; `x-argus`,
+   `x-gorgon`, `x-khronos`, `x-ladon` dibuat native oleh aplikasi.
+
+```js
+import melolo from './scrapers/melolo-toolkit.js';
+
+const cari = await melolo('billionaire', { limit: 10 });
+const detail = await melolo({ action: 'detail', seriesId: '7714910958103055365' });
+console.log(detail.result.series.title, detail.result.episodes.length);
+
+// URL video: pakai payload video_model hasil rekaman trafik aplikasi.
+const stream = await melolo({ action: 'stream', videoModel: payload, quality: '720p' });
+console.log(stream.result.stream_url);
+
+await melolo({ action: 'download', videoModel: payload, quality: '720p', outputPath: 'out/melolo.mp4' });
+```
+
+Aksi CLI: `search`, `suggest`, `detail`, `episodes`, `stream`, `download`,
+`categories`, `comments`, `recommendations`, `tabs`. `--model-file` menerima JSON
+`video_model` hasil rekaman, `--signed-headers` menerima JSON header sesi aplikasi
+(atau env `MELOLO_SIGNED_HEADERS`). Tanpa payload `video_model`, endpoint membalas
+`300001 shark risk control error` dan scraper berhenti dengan kode
+`MELOLO_SIGNATURE_REQUIRED`.
+
+Pemutaran ulang request `video_model` yang identik (URL, body, dan semua header
+termasuk `x-argus`/`x-gorgon` dari aplikasi) tetap ditolak dari host, jadi
+penjagaan tidak hanya di header. Header sesi yang sudah direkam cepat
+kedaluwarsa; payload `video_model` lebih praktis dipakai ulang.
+
+Catatan hasil verifikasi:
+
+- `video_detail` mengembalikan metadata lengkap dan seluruh episode. Nilai
+  `series_id` numerik kehilangan presisi di JavaScript, jadi scraper memakai
+  `series_id_str`.
+- `video_model` yang direkam dari aplikasi sudah diuji: semua `main_url` adalah
+  base64 dari URL MP4 CDN (`v16-ml.melolostatic.com`), HTTP 206, `video/mp4`,
+  isi `ftypisom` (tidak terenkripsi), dan unduhan penuh berhasil.
+- Pencarian dari host tanpa tanda tangan hanya mengembalikan sebagian hasil
+  (bagian video butuh sesi aplikasi); metadata per `book_id` tetap penuh.
+- Aksi `recommendations` menurunkan saran dari tag `category_schema` lewat
+  endpoint pencarian, bukan endpoint rekomendasi khusus.
 
 ## Workflow Codex
 

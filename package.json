@@ -14,7 +14,8 @@
     "snaptik": "node src/index.js snaptik",
     "chatgpt": "node src/index.js chatgpt",
     "youtube-toolkit": "node src/index.js youtube-toolkit",
-    "gptmail": "node src/index.js gptmail"
+    "gptmail": "node src/index.js gptmail",
+    "melolo": "node src/index.js melolo"
   },
   "dependencies": {
     "cheerio": "^1.2.0"
