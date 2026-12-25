@@ -313,11 +313,36 @@ async function main() {
               children: (node.structure ?? []).slice(0, 3).map((child) => walk(child, depth + 1)),
             };
           };
+          const exercises = component.body?.structure?.[0]?.structure ?? [];
           out.componentSamples.push({
             componentId,
             status: component.status,
             topKeys: Object.keys(component.body ?? {}),
             tree: walk(component.body),
+            exerciseTypes: exercises.map((exercise) => exercise.type),
+            exerciseContentSample: exercises.slice(0, 4).map((exercise) =>
+              Object.fromEntries(
+                Object.entries(exercise.content ?? {}).map(([key, value]) => [
+                  key,
+                  typeof value === 'string'
+                    ? translate(component.body?.translation_map, value)?.slice(0, 160)
+                    : Array.isArray(value)
+                      ? value.slice(0, 6).map((item) =>
+                          typeof item === 'string'
+                            ? translate(component.body?.translation_map, item)?.slice(0, 80)
+                            : item && typeof item === 'object'
+                              ? Object.keys(item)
+                              : item,
+                        )
+                      : value && typeof value === 'object'
+                        ? Object.keys(value)
+                        : value,
+                ]),
+              ),
+            ),
+            entityMapSample: Object.entries(component.body?.entity_map ?? {})
+              .slice(0, 3)
+              .map(([key, value]) => ({ key, keys: Object.keys(value ?? {}) })),
           });
         }
         const streak = await get('https://api.busuu.com/api/users/progress/streak');
