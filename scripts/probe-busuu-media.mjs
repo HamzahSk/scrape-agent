@@ -8,8 +8,11 @@
  * nilai URL media hanya host + ekstensi (tanpa path/query/token). Tidak
  * menjawab soal, tidak mengubah progress/setting apa pun.
  */
+import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { parseCookies } from './inspect-web.mjs';
 
 const BASE = 'https://api.busuu.com';
@@ -88,9 +91,55 @@ for (const level of pack.structure ?? []) {
   }
 }
 
-const report = { language, units: [] };
+// Periksa format asli satu video Busuu (header, magic bytes, urutan box
+// MP4, codec via ffprobe bila ada) — tanpa mencatat URL-nya.
+async function probeVideoFormat(url) {
+  const response = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' } });
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const boxes = [];
+  for (let offset = 0; offset + 8 <= buffer.length && boxes.length < 12;) {
+    const size = buffer.readUInt32BE(offset);
+    const type = buffer.toString('ascii', offset + 4, offset + 8);
+    if (!/^[a-zA-Z0-9 ]{4}$/.test(type) || size < 8) break;
+    boxes.push({ type, size });
+    offset += size;
+  }
+  const result = {
+    status: response.status,
+    contentType: response.headers.get('content-type'),
+    contentLength: response.headers.get('content-length'),
+    bytes: buffer.length,
+    ftypBrand: buffer.toString('ascii', 8, 12),
+    boxes,
+    fragmented: boxes.some((box) => box.type === 'moof'),
+    moovBeforeMdat: boxes.findIndex((box) => box.type === 'moov') < boxes.findIndex((box) => box.type === 'mdat'),
+  };
+  try {
+    const file = path.join(tmpdir(), 'busuu-probe-video.mp4');
+    await writeFile(file, buffer);
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,pix_fmt:format=duration,format_name',
+      '-of', 'json', file,
+    ], { timeout: 30000 });
+    result.ffprobe = JSON.parse(stdout);
+  } catch (error) {
+    result.ffprobeError = String(error?.code || error?.message || error).slice(0, 120);
+  }
+  return result;
+}
+
+const report = { language, units: [], videoFormat: null };
 for (const unit of units) {
   const body = await get(`/api/v2/component/${encodeURIComponent(unit.unitId)}`);
+  if (!report.videoFormat) {
+    for (const entity of Object.values(body.entity_map ?? {})) {
+      const videoUrl = entity?.video_urls?.mp4?.M || entity?.video_urls?.mp4?.S || entity?.video_urls?.mp4?.L;
+      if (typeof videoUrl === 'string' && videoUrl.startsWith('https://')) {
+        report.videoFormat = await probeVideoFormat(videoUrl).catch((error) => ({ error: String(error?.message || error).slice(0, 160) }));
+        break;
+      }
+    }
+  }
   const media = {};
   collectMedia(body, '', media);
   const entityKeys = new Set();
