@@ -324,6 +324,53 @@ Catatan hasil verifikasi:
 - Aksi `recommendations` menurunkan saran dari tag `category_schema` lewat
   endpoint pencarian, bukan endpoint rekomendasi khusus.
 
+## Busuu (read-only, cookie sesi sendiri)
+
+Scraper registry `busuu` membaca dashboard, daftar kursus yang dimiliki,
+progress, kurikulum, dan konten lesson berikutnya dari akun Busuu pengguna
+sendiri. Semua aksi hanya `GET`: tidak ada submit jawaban, penyelesaian
+lesson, atau perubahan kursus/setting. Output tidak memuat uid, email, nama,
+atau token akun.
+
+Cookie sesi dibaca dari env `BUSU_COOKIE` (header `a=1; b=2`, JSON
+Cookie-Editor, atau Playwright storageState) atau opsi `--cookie`. Jangan
+commit cookie; di GitHub Actions simpan sebagai repository secret bernama
+`BUSU_COOKIE`.
+
+```bash
+BUSU_COOKIE='a=1; b=2' node src/index.js busuu --action dashboard --json
+BUSU_COOKIE='a=1; b=2' node src/index.js busuu --action courses --json
+BUSU_COOKIE='a=1; b=2' node src/index.js busuu --action progress --language en --json
+BUSU_COOKIE='a=1; b=2' node src/index.js busuu --action curriculum --level a2 --json
+BUSU_COOKIE='a=1; b=2' node src/index.js busuu --action lesson --json
+```
+
+`lesson` mengambil objective berikutnya yang belum selesai lalu memuat
+exercise-nya; `correctAnswer` hanya disertakan bila `--answers` diberikan.
+Opsi lain: `--course <pack-id>` (default `course_pack_<bahasa>_complete`)
+dan `--unit <unit-id>` untuk lesson tertentu.
+
+Endpoint `api.busuu.com` yang dipakai (terverifikasi via probe Chromium
+GitHub, workflow `busuu-probe.yml`):
+
+| Fungsi | Endpoint |
+| --- | --- |
+| Profil & bahasa belajar | `GET /users/me`, GraphQL `getMe` |
+| Daftar kursus per bahasa | `GET /api/courses-overview` |
+| Kurikulum course pack | `GET /api/course-pack/<pack_id>` |
+| Bab kurikulum (GraphQL) | `POST /graphql` operasi `getChapters` |
+| Progress per bahasa | `GET /api/v2/progress/<language>` |
+| Level selesai | `GET /progress/completed_level` |
+| Lesson selesai | `GET /progress/users/<uid>/completed-lessons` |
+| Streak | `GET /api/users/progress/streak` |
+| Progress tata bahasa | `GET /api/grammar/progress`, `GET /api/v2/component/grammar_review_<language>` |
+| Study plan | `GET /study_plan/stats` |
+| Konten lesson/exercise | `GET /api/v2/component/<unit_id>` |
+
+Workflow `busuu.yml` menjalankan aksi-aksi di atas di runner GitHub dengan
+secret `BUSU_COOKIE` dan mengunggah output JSON teredaksi sebagai artifact
+retensi 1 hari.
+
 ## Workflow Codex
 
 `.github/workflows/codex.yml`

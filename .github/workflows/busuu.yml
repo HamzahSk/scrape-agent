@@ -1,0 +1,102 @@
+name: Busuu Scraper (read-only)
+
+# Menjalankan scraper Busuu read-only dengan cookie dari repository secret
+# BUSU_COOKIE. Output JSON teredaksi (tanpa uid/email/token) diunggah sebagai
+# artifact retensi 1 hari. Manual run saja (collaborator).
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Aksi Busuu"
+        type: choice
+        options: [dashboard, courses, progress, curriculum, lesson, all]
+        default: all
+      language:
+        description: "Kode bahasa (kosong = bahasa aktif akun)"
+        type: string
+        default: ""
+
+concurrency:
+  group: busuu-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  busuu:
+    name: Busuu read-only actions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Busuu actions
+        env:
+          BUSU_COOKIE: ${{ secrets.BUSU_COOKIE }}
+          BUSUU_ACTION: ${{ inputs.action }}
+          BUSUU_LANGUAGE: ${{ inputs.language }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p busuu-output
+          if [[ "$BUSUU_ACTION" == "all" ]]; then
+            actions=(dashboard courses progress curriculum lesson)
+          else
+            actions=("$BUSUU_ACTION")
+          fi
+          lang_args=()
+          if [[ -n "$BUSUU_LANGUAGE" ]]; then
+            lang_args=(--language "$BUSUU_LANGUAGE")
+          fi
+          for action in "${actions[@]}"; do
+            echo "== busuu --action $action"
+            node src/index.js busuu --action "$action" "${lang_args[@]}" --json \
+              > "busuu-output/$action.json"
+          done
+          python3 - <<'PY'
+          import glob, json
+          for path in sorted(glob.glob('busuu-output/*.json')):
+              payload = json.load(open(path))
+              data = payload.get('data', {})
+              summary = {'file': path, 'ok': payload.get('ok')}
+              if 'ownedCourses' in data:
+                  summary['ownedLanguages'] = [c['language'] for c in data['ownedCourses']]
+              if 'courses' in data:
+                  summary['languages'] = len(data['courses'])
+                  summary['ownedLanguages'] = [c['language'] for c in data['courses'] if c['owned']]
+              if 'progress' in data:
+                  summary['progress'] = data['progress']['summary']
+                  summary['completedLessons'] = data['progress'].get('completedLessons')
+              if 'curriculum' in data:
+                  summary['course'] = data['curriculum']['course']
+                  summary['levels'] = [
+                      {k: level[k] for k in ('level', 'totalObjectives', 'completedObjectives')}
+                      for level in data['curriculum']['levels']
+                  ]
+              if 'lesson' in data:
+                  summary['lessonObjective'] = (data['lesson'].get('objective') or {}).get('title')
+                  summary['lessonUnit'] = data['lesson']['unit']
+                  summary['exerciseCount'] = data['lesson']['exerciseCount']
+              print(json.dumps(summary, ensure_ascii=False))
+          PY
+
+      - name: Upload Busuu output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: busuu-${{ github.run_id }}
+          path: busuu-output/
+          if-no-files-found: ignore
+          retention-days: 1

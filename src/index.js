@@ -16,6 +16,8 @@
  *   node src/index.js scribd --input "https://www.scribd.com/document/123/Judul" --json
  *   node src/index.js gptmail --name demo --domain swiftotter.cyou
  *   node src/index.js gptmail --action stream --input "demo@swiftotter.cyou" --duration 60000
+ *   BUSU_COOKIE='a=1; b=2' node src/index.js busuu --action dashboard --json
+ *   BUSU_COOKIE='a=1; b=2' node src/index.js busuu --action lesson --json
  *   node src/index.js --all --json --out out/hasil.json
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -71,6 +73,11 @@ Opsi:
       --max-events <n>    Berhenti stream GPTMail setelah N event
       --stream-idle <ms>  Batas idle stream GPTMail, default 90000
       --serial <id>       Serial adb untuk scraper android
+      --language <kode>   Bahasa Busuu, mis. en (default bahasa aktif akun)
+      --course <pack-id>  ID course pack Busuu, mis. course_pack_en_complete
+      --level <level>     Level kurikulum Busuu: a1, a2, b1, b2, c1
+      --unit <unit-id>    ID unit lesson Busuu untuk --action lesson
+      --answers           Sertakan correctAnswer pada lesson Busuu (default tidak)
   -h, --help              Tampilkan bantuan ini
 `;
 
@@ -119,6 +126,11 @@ async function main(argv) {
       'download-timeout': { type: 'string' },
       'max-download-bytes': { type: 'string' },
       serial: { type: 'string' },
+      language: { type: 'string' },
+      course: { type: 'string' },
+      level: { type: 'string' },
+      unit: { type: 'string' },
+      answers: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
   });
