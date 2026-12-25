@@ -11,8 +11,11 @@ permissions:
   contents: read
 
 env:
-  ANDROID_API_LEVEL: "34"
-  ANDROID_SYSTEM_IMAGE: "system-images;android-34;google_apis_playstore;x86_64"
+  # API 34 abilist-nya x86_64,arm64-v8a saja, sedangkan XAPK MLBB hanya
+  # membawa split armeabi-v7a (INSTALL_FAILED_NO_MATCHING_ABIS). API 30
+  # masih menyertakan translasi arm32 di abilist.
+  ANDROID_API_LEVEL: "30"
+  ANDROID_SYSTEM_IMAGE: "system-images;android-30;google_apis_playstore;x86_64"
   ANDROID_AVD_NAME: "mlbb_avd"
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
