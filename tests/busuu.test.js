@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import busuu, { cookieHeader, translate } from '../src/sites/busuu.js';
+import busuu, { cookieHeader, translate, submitBusuuExercise, submitBusuuFinished, fetchBusuuUserUuid } from '../src/sites/busuu.js';
 
 function jsonResponse(body, status = 200) {
   return {
@@ -245,4 +245,52 @@ test('cookie kosong dan action salah ditolak', async () => {
     () => busuu.run({ fetchImpl: mockFetch([]), options: { action: 'submit', cookie: 'a=1' } }),
     /--action harus/,
   );
+});
+
+test('submit exercise mengirim viewed+graded+v3 sesuai payload probe', async () => {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ path: new URL(url).pathname, body: JSON.parse(options.body) });
+    return jsonResponse({ status: 'success' }, new URL(url).pathname === '/progress' ? 204 : 200);
+  };
+  const result = await submitBusuuExercise({
+    cookie: 'session=x', fetchImpl,
+    me: { uid: 123456789, interfaceLanguage: 'id' },
+    userUuid: '00000000-0000-4000-8000-000000000000',
+    language: 'en', courseId: 'course_pack_en_complete', packLevelId: 'level_a2_id_1234',
+    objectiveId: 'objective_1', activityId: 'activity_1',
+    exercise: { id: 'exercise_1', type: '26a_img' },
+    order: 2, sessionId: 'session-uuid', passed: false, inputText: 'the dentist',
+  });
+  assert.equal(result.passed, false);
+  assert.deepEqual(calls.map((c) => c.path), ['/progress', '/progress', '/v3/progress']);
+  assert.equal(calls[0].body.events[0].verb, 'viewed');
+  assert.equal(calls[1].body.events[0].verb, 'graded');
+  assert.equal(calls[1].body.events[0].score, -1);
+  assert.equal(calls[1].body.events[0].params.input_text, 'the dentist');
+  assert.equal(calls[1].body.uid, 123456789);
+  const v3 = calls[2].body.events[0];
+  assert.match(v3.transaction_id, /^[0-9a-f]{32}$/);
+  assert.equal(v3.learning_item_details.passed, false);
+  assert.equal(v3.learning_item_details.pack_level_id, 'level_a2_id_1234');
+});
+
+test('submit finished + GraphQL uuid', async () => {
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ path: new URL(url).pathname, body: JSON.parse(options.body) });
+    if (new URL(url).pathname === '/graphql') return jsonResponse({ data: { me: { id: 'uuid-36' } } });
+    return jsonResponse(null, 204);
+  };
+  assert.equal(await fetchBusuuUserUuid({ cookie: 'session=x', fetchImpl }), 'uuid-36');
+  await submitBusuuFinished({
+    cookie: 'session=x', fetchImpl,
+    me: { uid: 1, interfaceLanguage: 'id' }, language: 'en',
+    objectiveId: 'objective_1', unitId: 'unit_1', unitType: 'grammar',
+    activityId: 'activity_1', totalAttempts: 9, successfulAttempts: 7,
+  });
+  const finished = calls.filter((c) => c.path === '/progress').map((c) => c.body.events[0]);
+  assert.deepEqual(finished.map((e) => e.class), ['objective', 'unit', 'activity']);
+  assert.ok(finished.every((e) => e.verb === 'finished' && e.passed));
+  assert.equal(finished[2].successful_attempts, 7);
 });

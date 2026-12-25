@@ -324,13 +324,15 @@ Catatan hasil verifikasi:
 - Aksi `recommendations` menurunkan saran dari tag `category_schema` lewat
   endpoint pencarian, bukan endpoint rekomendasi khusus.
 
-## Busuu (read-only, cookie sesi sendiri)
+## Busuu (cookie sesi sendiri)
 
 Scraper registry `busuu` membaca dashboard, daftar kursus yang dimiliki,
 progress, kurikulum, dan konten lesson berikutnya dari akun Busuu pengguna
-sendiri. Semua aksi hanya `GET`: tidak ada submit jawaban, penyelesaian
-lesson, atau perubahan kursus/setting. Output tidak memuat uid, email, nama,
-atau token akun.
+sendiri. Aksi scraper hanya `GET`; output tidak memuat uid, email, nama,
+atau token akun. Modul yang sama mengekspor `submitBusuuExercise`,
+`submitBusuuFinished`, dan `fetchBusuuUserUuid` untuk mengirim event
+progress jawaban yang dipilih pengguna (dipakai fitur `.busuu learn`
+roccky_bot) — bukan auto-answer dan tidak mengubah kursus/setting.
 
 Cookie sesi dibaca dari env `BUSU_COOKIE` (header `a=1; b=2`, JSON
 Cookie-Editor, atau Playwright storageState) atau opsi `--cookie`. Jangan
@@ -366,6 +368,25 @@ GitHub, workflow `busuu-probe.yml`):
 | Progress tata bahasa | `GET /api/grammar/progress`, `GET /api/v2/component/grammar_review_<language>` |
 | Study plan | `GET /study_plan/stats` |
 | Konten lesson/exercise | `GET /api/v2/component/<unit_id>` |
+| Submit exercise (viewed/graded/finished) | `POST /progress` → 204 |
+| Submit exercise selesai | `POST /v3/progress` → 200 |
+| UUID pengguna untuk `user_id` v3 | `POST /graphql` query `{ me { id } }` |
+
+Endpoint submit terverifikasi 2026-12-25 lewat workflow
+`busuu-submit-probe.yml` (mode `solve`) yang menyelesaikan satu lesson
+berikutnya di web Busuu: progress selesai naik 745 → 750 entri dan lesson
+selesai unik 188 → 189. Payload `/progress` berisi
+`{events:[{verb, platform, uid, language, interface_language,
+client_version, session_id, activity_id, exercise_id, ts, score,
+exercise_type, graded, grammar, vocab, session_order, params:{source,
+activity_type, input_text, entity_id, skipped, grammar_topic_id}}], uid}`;
+verb `finished` untuk objective/unit/activity menutup lesson. Payload
+`/v3/progress` berisi `{events:[{transaction_id, user_id, start_time,
+end_time, timestamp, platform, client_version, learning_item_type,
+learning_item_id, learning_item_details:{interface_language,
+course_language, exercise_type, gradable, passed, activity_id,
+objective_id, source, pack_level_id, learning_scope_type,
+learning_scope_id}}]}`.
 
 Workflow `busuu.yml` menjalankan aksi-aksi di atas di runner GitHub dengan
 secret `BUSU_COOKIE` dan mengunggah output JSON teredaksi sebagai artifact

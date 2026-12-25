@@ -2,9 +2,10 @@
  * Scraper Busuu read-only memakai cookie sesi pengguna sendiri.
  *
  * Cookie dari env BUSU_COOKIE (di GitHub Actions: repository secret) atau
- * opsi --cookie. Nilai cookie tidak pernah dicetak. Semua aksi hanya GET:
- * dashboard, courses, progress, curriculum, lesson/learn. Tidak ada submit
- * jawaban, penyelesaian lesson, atau perubahan kursus/setting.
+ * opsi --cookie. Nilai cookie tidak pernah dicetak. Aksi scraper hanya GET:
+ * dashboard, courses, progress, curriculum, lesson/learn. Fungsi
+ * submitBusuuExercise/submitBusuuFinished (dipakai roccky_bot) mengirim
+ * event progress jawaban yang dipilih pengguna; tidak mengubah kursus/setting.
  *
  * Endpoint terverifikasi via probe Chromium GitHub 2026-12-25:
  *   GET  /users/me
@@ -17,6 +18,9 @@
  *   GET  /api/users/progress/streak
  *   GET  /api/grammar/progress
  *   GET  /study_plan/stats
+ *   POST /progress      event viewed/graded/finished (204)
+ *   POST /v3/progress   event exercise selesai (200)
+ *   POST /graphql       query { me { id } } untuk user_id UUID v3
  */
 import { ScrapeError } from '../core/errors.js';
 
@@ -89,7 +93,43 @@ function createBusuuClient({ cookie, fetchImpl = globalThis.fetch, timeoutMs = 3
       clearTimeout(timer);
     }
   }
-  return { get };
+  async function post(pathname, payload) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(`${API_BASE}${pathname}`, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          cookie: header,
+          origin: 'https://www.busuu.com',
+          referer: 'https://www.busuu.com/dashboard',
+          'user-agent':
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new ScrapeError(`Busuu HTTP ${response.status} dari ${pathname}`, {
+          code: response.status === 401 || response.status === 403 ? 'BUSUU_UNAUTHORIZED' : 'BUSUU_HTTP_ERROR',
+          status: response.status,
+        });
+      }
+      return body;
+    } catch (error) {
+      if (error instanceof ScrapeError) throw error;
+      throw new ScrapeError(`Gagal menghubungi Busuu ${pathname}: ${error?.message ?? error}`, {
+        code: 'BUSUU_NETWORK_ERROR',
+        cause: error,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { get, post };
 }
 
 async function fetchMe(client) {
@@ -229,6 +269,7 @@ async function fetchCurriculum(client, me, { language, course, level, limit }) {
         };
       });
       return {
+        id: item.id ?? null,
         level: item.level,
         totalObjectives: objectives.length,
         completedObjectives: objectives.filter((objective) => objective.completed).length,
@@ -327,6 +368,105 @@ async function fetchLesson(client, me, { language, course, unitId, answers }) {
     exerciseCount: activities.reduce((sum, activity) => sum + activity.exercises.length, 0),
     answersIncluded: Boolean(answers),
   };
+}
+
+const CLIENT_VERSION = '40.96.0';
+const hex32 = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * Submit satu exercise yang dijawab pengguna (event viewed+graded ke
+ * POST /progress dan event selesai ke POST /v3/progress), meniru payload
+ * web Busuu yang tertangkap probe 2026-12-25. `passed`/`inputText` adalah
+ * jawaban pilihan pengguna, bukan jawaban otomatis.
+ */
+export async function submitBusuuExercise({ cookie, fetchImpl, timeoutMs, me, userUuid, language, courseId, packLevelId, objectiveId, activityId, activityType = 'mixed', exercise, order, sessionId, passed, inputText = null, entityId = null, startedAt }) {
+  const client = createBusuuClient({ cookie, fetchImpl, timeoutMs });
+  const now = Date.now();
+  const gradable = passed !== null && passed !== undefined;
+  const base = {
+    platform: 'web',
+    uid: String(me.uid),
+    language,
+    interface_language: me.interfaceLanguage ?? 'id',
+    client_version: CLIENT_VERSION,
+    session_id: sessionId,
+    activity_id: activityId,
+    exercise_id: exercise.id,
+    exercise_type: exercise.type,
+    grammar: Boolean(exercise.grammarTopicId),
+    vocab: Boolean(entityId),
+    session_order: order,
+  };
+  const params = {
+    source: 'course',
+    activity_type: activityType,
+    input_text: inputText,
+    entity_id: entityId,
+    skipped: false,
+    grammar_topic_id: exercise.grammarTopicId ?? null,
+  };
+  await client.post('/progress', {
+    events: [{ ...base, verb: 'viewed', ts: startedAt ?? now, score: 0, graded: false, params: { ...params, input_text: null } }],
+    uid: me.uid,
+  });
+  if (gradable) {
+    await client.post('/progress', {
+      events: [{ ...base, verb: 'graded', ts: now, score: passed ? 1 : -1, graded: true, params }],
+      uid: me.uid,
+    });
+  }
+  await client.post('/v3/progress', {
+    events: [{
+      transaction_id: hex32(),
+      user_id: userUuid,
+      start_time: Math.floor((startedAt ?? now) / 1000),
+      end_time: Math.floor(now / 1000),
+      timestamp: Math.floor(now / 1000),
+      platform: 'web',
+      client_version: CLIENT_VERSION,
+      learning_item_type: 'exercise',
+      learning_item_id: exercise.id,
+      learning_item_details: {
+        interface_language: me.interfaceLanguage ?? 'id',
+        course_language: language,
+        exercise_type: exercise.type,
+        gradable,
+        ...(gradable ? { passed: Boolean(passed) } : {}),
+        activity_id: activityId,
+        objective_id: objectiveId,
+        source: 'timeline',
+        pack_level_id: packLevelId,
+        learning_scope_type: 'course',
+        learning_scope_id: courseId,
+      },
+    }],
+  });
+  return { submitted: true, gradable, passed: gradable ? Boolean(passed) : null };
+}
+
+/** Event finished objective/unit/activity ke POST /progress saat lesson tuntas. */
+export async function submitBusuuFinished({ cookie, fetchImpl, timeoutMs, me, language, objectiveId, unitId, unitType, activityId, activityType = 'mixed', startedAt, totalAttempts, successfulAttempts }) {
+  const client = createBusuuClient({ cookie, fetchImpl, timeoutMs });
+  const now = Date.now();
+  const common = { passed: true, verb: 'finished', end_time: now, language, interface_language: me.interfaceLanguage ?? 'id' };
+  const events = [
+    { id: objectiveId, class: 'objective', type: 'objective', ...common },
+    { id: unitId, class: 'unit', type: unitType, ...common },
+    {
+      id: activityId, class: 'activity', type: activityType, ...common,
+      start_time: startedAt ?? now, objective_id: objectiveId,
+      total_attempts: totalAttempts, successful_attempts: successfulAttempts,
+    },
+  ];
+  for (const event of events) await client.post('/progress', { events: [event], uid: me.uid });
+  return { submitted: true };
+}
+
+/** UUID pengguna untuk user_id v3 (GraphQL me.id); internal, jangan dioutput. */
+export async function fetchBusuuUserUuid({ cookie, fetchImpl, timeoutMs }) {
+  const client = createBusuuClient({ cookie, fetchImpl, timeoutMs });
+  const body = await client.post('/graphql', { query: 'query { me { id } }' });
+  return body?.data?.me?.id ?? null;
 }
 
 export default {
