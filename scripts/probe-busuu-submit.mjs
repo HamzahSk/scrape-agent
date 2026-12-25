@@ -279,12 +279,13 @@ async function main() {
     // Masuk alur learn: klik judul objective berikutnya di timeline.
     let entered = await clickButton(page, (t) => /^belajar$/i.test(t.trim()));
     if (entered) { await hideConsent(page); steps.push({ ...(await snapshot(page, 'nav-belajar')), clicked: entered }); entered = null; }
-    for (const lessonId of [before.next?.unitId, before.next?.objectiveId].filter(Boolean)) {
+    for (const lessonId of [`${before.next?.objectiveId}/${before.next?.unitId}`, before.next?.objectiveId].filter(Boolean)) {
       await page.goto(`https://www.busuu.com/learning/course/start/${lessonId}`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
       await settle(page);
       await hideConsent(page);
       steps.push({ ...(await snapshot(page, 'direct-lesson-route')), clicked: lessonId });
-      if (!/dashboard/.test(page.url())) { entered = lessonId; break; }
+      const snapText = steps[steps.length - 1]?.mainText || '';
+      if (!/404|tidak dapat menemukan/i.test(snapText) && !/dashboard/.test(page.url())) { entered = lessonId; break; }
     }
     const titles = entered ? [] : [before.next?.objectiveTitle, before.next?.objectiveTitleEn].filter(Boolean);
     for (const title of titles) {
