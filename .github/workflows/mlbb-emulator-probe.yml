@@ -67,7 +67,10 @@ jobs:
           chmod +x "$RUNNER_TEMP/apkeep"
           "$RUNNER_TEMP/apkeep" --version || true
           cd "$RUNNER_TEMP/mlbb"
-          "$RUNNER_TEMP/apkeep" -a "$MLBB_PACKAGE" -d apk-pure -o 'acknowledge_dangers=true,arch=arm64-v8a' .
+          # Varian arm64 ternyata hanya membawa split armeabi-v7a dan ditolak
+          # emulator (INSTALL_FAILED_NO_MATCHING_ABIS); coba varian x86_64 dulu.
+          "$RUNNER_TEMP/apkeep" -a "$MLBB_PACKAGE" -d apk-pure -o 'acknowledge_dangers=true,arch=x86_64;x86' . \
+            || "$RUNNER_TEMP/apkeep" -a "$MLBB_PACKAGE" -d apk-pure -o 'acknowledge_dangers=true,arch=arm64-v8a' .
           ls -lah
           file ./* || true
 
@@ -123,9 +126,8 @@ jobs:
           adb shell pm disable-user --user 0 com.google.android.setupwizard >/dev/null 2>&1 || true
           adb shell svc power stayon true || true
           adb shell settings put global verifier_verify_adb_installs 0 || true
-          adb shell getprop ro.product.cpu.abilist
-          adb shell getprop ro.dalvik.vm.native.bridge || true
-          adb shell wm size
+          { adb shell getprop ro.product.cpu.abilist; adb shell getprop ro.dalvik.vm.native.bridge; adb shell wm size; } \
+            | tee "$RUNNER_TEMP/out/device-props.txt"
 
       - name: Install MLBB (XAPK splits + OBB)
         shell: bash
@@ -142,8 +144,9 @@ jobs:
             echo "APK splits: ${apks[*]}"
             # MLBB native libs arm64; image playstore x86_64 punya ndk_translation,
             # jadi paksa ABI arm64-v8a bila split-nya ada.
-            adb install-multiple -r -g --abi arm64-v8a "${apks[@]}" 2>&1 | tee "$RUNNER_TEMP/out/install.txt" \
-              || adb install-multiple -r -g "${apks[@]}" 2>&1 | tee -a "$RUNNER_TEMP/out/install.txt"
+            adb install-multiple -r -g "${apks[@]}" 2>&1 | tee "$RUNNER_TEMP/out/install.txt" \
+              || adb install-multiple -r -g --abi arm64-v8a "${apks[@]}" 2>&1 | tee -a "$RUNNER_TEMP/out/install.txt" \
+              || adb install-multiple -r -g --abi armeabi-v7a "${apks[@]}" 2>&1 | tee -a "$RUNNER_TEMP/out/install.txt"
             obb="$(find extracted -name '*.obb' | head -1 || true)"
             if [[ -n "$obb" ]]; then
               adb shell mkdir -p "/sdcard/Android/obb/$MLBB_PACKAGE"
