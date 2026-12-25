@@ -220,7 +220,16 @@ function candidateAnswers(exercises) {
   };
   for (const ex of exercises) {
     const c = ex.content ?? {};
-    add(c.correctAnswer); add(c.sentence); add(c.answer); add(c.phrase); add(c.keyphrase);
+    add(c.correctAnswer); add(c.solution); add(c.answer); add(c.phrase);
+    for (const field of [c.sentence, c.entity, c.question]) {
+      const phrase = typeof field === 'object' ? field?.phrase : field;
+      if (typeof phrase === 'string') {
+        for (const m of phrase.matchAll(/\[k\]([^[]+)\[\/k\]/g)) add(m[1]);
+        add(phrase.replace(/\[\/?k\]/g, ''));
+      }
+    }
+    if (c.answer === true) { add('Benar'); add('True'); add('Ya'); }
+    if (c.answer === false) { add('Salah'); add('False'); add('Tidak'); }
   }
   return [...out];
 }
@@ -372,6 +381,13 @@ async function main() {
     const actions = [];
     if (MODE === 'solve') {
       const candidates = candidateAnswers(before.exercises);
+      const tokenQueue = [];
+      for (const ex of before.exercises) {
+        if (!['24', 'fill-gap-typing'].includes(ex.type)) continue;
+        const phrase = ex.content?.sentence?.phrase || ex.content?.entity?.phrase || '';
+        for (const m of String(phrase).matchAll(/\[k\]([^[]+)\[\/k\]/g)) tokenQueue.push(m[1]);
+      }
+      console.log(`Token urutan: ${JSON.stringify(tokenQueue)}`);
       console.log(`Kandidat jawaban dari component: ${candidates.length}`);
       let idleRounds = 0;
       for (let round = 0; round < 60 && idleRounds < 3; round += 1) {
@@ -391,6 +407,11 @@ async function main() {
             acted = `fill:${value.slice(0, 40)}`;
             await page.waitForTimeout(600);
           }
+        }
+        if (!acted && tokenQueue.length) {
+          const token = tokenQueue[0];
+          acted = await clickButton(page, (t) => t.trim() === token);
+          if (acted) { tokenQueue.shift(); acted = `token:${acted}`; }
         }
         if (!acted) {
           acted = await clickButton(page, (t) => {
