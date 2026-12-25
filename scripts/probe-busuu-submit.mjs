@@ -305,7 +305,13 @@ async function main() {
         steps.push({ ...(await snapshot(page, 'after-dismiss')), clicked: dismiss });
         for (let i = 0; i < 10; i += 1) {
           const cont = await clickButton(page, (t) => /^lanjutkan$/i.test(t.trim()));
-          if (cont) { steps.push({ ...(await snapshot(page, 'after-ad')), clicked: cont }); break; }
+          if (cont) {
+            steps.push({ ...(await snapshot(page, 'after-ad')), clicked: cont });
+            await settle(page, 5000);
+            await hideConsent(page);
+            steps.push(await snapshot(page, 'lesson-screen'));
+            break;
+          }
           await page.waitForTimeout(3000);
         }
       }
