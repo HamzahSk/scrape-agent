@@ -18,7 +18,7 @@ import { parseCookies, redact, safeUrl } from './inspect-web.mjs';
 const SAFE_VALUE_KEYS =
   /^(title|subtitle|heading|label|level|cefr|language|locale|status|type|kind|code|slug|percent|percentage|progress|score|streak|count|total|completed|xp|points|duration|question|prompt|text|translation|instruction|answer_type|exercise_type|activity_type)$/i;
 const NEVER_VALUE_KEYS =
-  /(^|_)(id|email|name|first_name|last_name|username|avatar|token|password|phone|address|birth|gender)($|_)/i;
+  /(^|_)(id|uid|legacy_?id|email|name|first_name|last_name|username|avatar|token|password|phone|address|birth|gender)($|_)/i;
 
 /** Skema ringkas teredaksi dari nilai JSON. */
 export function schemaOf(value, key = '', depth = 0) {
@@ -31,7 +31,7 @@ export function schemaOf(value, key = '', depth = 0) {
     };
   }
   if (typeof value === 'object') {
-    if (depth >= 6) return { type: 'object', keys: Object.keys(value).slice(0, 60) };
+    if (depth >= 9) return { type: 'object', keys: Object.keys(value).slice(0, 60) };
     const out = {};
     for (const [childKey, child] of Object.entries(value).slice(0, 80)) {
       out[childKey] = schemaOf(child, childKey, depth + 1);
@@ -197,6 +197,158 @@ async function main() {
       await hideConsentOverlay(page);
     }
 
+    // Ringkasan API langsung dari konteks halaman (cookie tetap di browser).
+    const apiSummary = await page
+      .evaluate(async () => {
+        const get = async (url) => {
+          const response = await fetch(url, { credentials: 'include' });
+          return { status: response.status, body: await response.json().catch(() => null) };
+        };
+        const translate = (map, key) =>
+          map?.[key]?.id?.value || map?.[key]?.en?.value || key || null;
+        const out = {};
+
+        const me = await get('https://api.busuu.com/users/me');
+        out.me = {
+          status: me.status,
+          isPremium: me.body?.data?.is_premium ?? null,
+          exercisesDone: me.body?.data?.exercises_done ?? null,
+          interfaceLanguage: me.body?.data?.languages?.interface ?? null,
+          learningDefault: me.body?.data?.languages?.learning_default ?? null,
+          learning: me.body?.data?.languages?.learning ?? null,
+          spoken: me.body?.data?.languages?.spoken ?? null,
+        };
+
+        const overview = await get('https://api.busuu.com/api/courses-overview');
+        out.coursesOverview = {
+          status: overview.status,
+          languages: (overview.body?.data?.overviews ?? []).map((item) => ({
+            language: item.language,
+            lastAccessed: item.last_accessed ?? null,
+            packs: (item.structure ?? []).map((pack) => ({
+              id: pack.id,
+              class: pack.class,
+              title: translate(overview.body?.data?.translation_map, pack.title),
+              premium: pack.premium,
+              default: pack.default ?? false,
+              studyPlan: pack.study_plan ?? null,
+            })),
+          })),
+        };
+
+        const pack = await get('https://api.busuu.com/api/course-pack/course_pack_en_complete');
+        const coursePack = pack.body?.data?.course_pack;
+        const countBy = (items, key) =>
+          items.reduce((acc, item) => {
+            const value = item?.[key] ?? 'null';
+            acc[value] = (acc[value] ?? 0) + 1;
+            return acc;
+          }, {});
+        out.coursePackEnComplete = {
+          status: pack.status,
+          id: coursePack?.id,
+          title: translate(pack.body?.data?.translation_map, coursePack?.title),
+          levels: (coursePack?.structure ?? []).map((level) => ({
+            id: level.id,
+            class: level.class,
+            level: level.level,
+            itemCount: level.structure?.length ?? 0,
+            itemClasses: countBy(level.structure ?? [], 'class'),
+            itemTypes: countBy(level.structure ?? [], 'type'),
+            sampleItems: (level.structure ?? []).slice(0, 3).map((item) => ({
+              id: item.id,
+              class: item.class,
+              type: item.type ?? null,
+              contentKeys: Object.keys(item.content ?? {}),
+              content: Object.fromEntries(
+                Object.entries(item.content ?? {}).map(([key, value]) => [
+                  key,
+                  typeof value === 'string'
+                    ? translate(pack.body?.data?.translation_map, value)?.slice(0, 120)
+                    : Array.isArray(value)
+                      ? `array(${value.length})`
+                      : value && typeof value === 'object'
+                        ? `object(${Object.keys(value).join(',')})`
+                        : value,
+                ]),
+              ),
+              structureLength: item.structure?.length ?? null,
+              structureSample: (item.structure ?? []).slice(0, 2).map((child) => ({
+                id: child.id,
+                class: child.class,
+                type: child.type ?? null,
+                contentKeys: Object.keys(child.content ?? {}),
+              })),
+            })),
+          })),
+        };
+
+        const progress = await get('https://api.busuu.com/api/v2/progress/en');
+        const entries = Object.entries(progress.body?.progress?.en ?? {});
+        out.progressEn = {
+          status: progress.status,
+          entries: entries.length,
+          byStatus: countBy(entries.map(([, value]) => value), 'status'),
+          byComponentType: countBy(entries.map(([, value]) => value), 'component_type'),
+          byComponentClass: countBy(entries.map(([, value]) => value), 'component_class'),
+          keyPrefixes: countBy(
+            entries.map(([key]) => ({ prefix: key.split('_')[0] })),
+            'prefix',
+          ),
+        };
+
+        const completedLevel = await get('https://api.busuu.com/progress/completed_level');
+        out.completedLevel = completedLevel.body?.data ?? null;
+        const streak = await get('https://api.busuu.com/api/users/progress/streak');
+        out.streak = { status: streak.status, data: streak.body?.data ?? streak.body };
+        return out;
+      })
+      .catch((error) => ({ error: String(error?.message ?? error) }));
+
+    // Klik node lesson di timeline (read-only), bukan Praktik/grammar-review.
+    const clickables = await page
+      .evaluate(() =>
+        [...document.querySelectorAll('button,[role="button"],a[href],[data-testid]')]
+          .map((el, index) => ({
+            index,
+            tag: el.tagName.toLowerCase(),
+            text: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+            aria: el.getAttribute('aria-label') || '',
+            testid: el.getAttribute('data-testid') || '',
+            href: el.href || '',
+          }))
+          .filter((item) => item.text || item.aria || item.testid)
+          .slice(0, 200),
+      )
+      .catch(() => []);
+    steps.push({ label: 'dashboard-clickables', url: safeUrl(page.url()), clickables });
+
+    const lessonNode = page
+      .locator('button,[role="button"]')
+      .filter({ hasText: /^animation$/i })
+      .nth(20);
+    if ((await lessonNode.count().catch(() => 0)) > 0) {
+      await lessonNode.click({ timeout: 8_000 }).catch(() => {});
+      await settle(page);
+      await hideConsentOverlay(page);
+      steps.push({ ...(await pageSnapshot(page, 'lesson-node')), clicked: 'animation[20]' });
+      const startClick = await clickByText(page, [
+        /^mulai lesson/i,
+        /^start lesson/i,
+        /^lanjutkan$/i,
+        /^continue$/i,
+        /^mulai$/i,
+        /^start$/i,
+      ]);
+      if (startClick) {
+        await hideConsentOverlay(page);
+        steps.push({ ...(await pageSnapshot(page, 'lesson-start')), clicked: startClick });
+      }
+      await page.goto('https://www.busuu.com/dashboard', { waitUntil: 'domcontentloaded' });
+      await settle(page);
+      await hideConsentOverlay(page);
+    }
+
     // Masuk lesson berikutnya (read-only: tidak menjawab apa pun).
     const learnClick = await clickByText(page, [
       /praktik sekarang/i,
@@ -249,6 +401,7 @@ async function main() {
 
     const report = {
       steps,
+      apiSummary,
       apiCalls: [...seen.values()],
       routeHints: routeHints.map((hint) => (hint.startsWith('http') ? safeUrl(hint) : hint)),
     };
