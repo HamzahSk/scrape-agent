@@ -190,7 +190,16 @@ async function apiState(page) {
       next.unitTitle = tr(comp.body?.translation_map, comp.body?.content?.title);
       next.points = comp.body?.points ?? null;
     }
+    let graphqlMe = null;
+    try {
+      const res = await fetch('https://api.busuu.com/graphql', { method: 'POST', credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'query { me { id } }' }) });
+      const data = await res.json().catch(() => null);
+      graphqlMe = { status: res.status, idType: typeof data?.data?.me?.id, idLength: String(data?.data?.me?.id || '').length, errors: (data?.errors || []).map((e) => String(e.message).slice(0, 80)) };
+    } catch (e) { graphqlMe = { error: String(e.message).slice(0, 80) }; }
     return {
+      graphqlMe,
       language: lang,
       exercisesDone: me.body?.data?.exercises_done ?? null,
       progressEntries: entries.length,
