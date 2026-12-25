@@ -1,0 +1,43 @@
+name: Busuu Media Probe (read-only)
+
+# Inventaris field media (audio/video/image) component Busuu memakai cookie
+# repository secret BUSU_COOKIE. Hanya GET, output skema teredaksi
+# (host+ekstensi URL saja). Manual run saja.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: busuu-media-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Busuu media schema probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Probe media fields
+        env:
+          BUSU_COOKIE: ${{ secrets.BUSU_COOKIE }}
+        run: node scripts/probe-busuu-media.mjs
+      - name: Upload media schema
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: busuu-media-${{ github.run_id }}
+          path: busuu-media-output/
+          if-no-files-found: ignore
+          retention-days: 1
