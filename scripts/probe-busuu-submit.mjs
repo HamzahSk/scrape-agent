@@ -400,13 +400,17 @@ async function main() {
 
         let acted = null;
         if (justAnswered) {
-          acted = await clickButton(page, (t) => /^(lanjutkan|continue|berikutnya|next|selesai|finish)$/i.test(t.trim()));
+          acted = await clickButton(page, (t) => /^(lanjutkan|continue|berikutnya|next|selesai|finish|periksa|check)$/i.test(t.trim()));
           if (acted) acted = `nav:${acted}`;
           justAnswered = false;
         }
-        const input = page.locator('input[type="text"],input:not([type]),textarea').first();
+        const input = page.locator('input[type="text"],textarea').first();
         if ((await input.count().catch(() => 0)) > 0 && (await input.isVisible().catch(() => false))) {
-          const value = candidates.find((c) => c.length <= 60) || '';
+          const typing = before.exercises.filter((e) => e.type === '27a').map((e) => {
+            const phrase = e.content?.sentence?.phrase || '';
+            return [...String(phrase).matchAll(/\[k\]([^[]+)\[\/k\]/g)].map((m) => m[1]).join(' ');
+          }).filter(Boolean);
+          const value = typing[0] || candidates.find((c) => c.length <= 30) || '';
           if (value) {
             await input.fill(value).catch(() => {});
             acted = `fill:${value.slice(0, 40)}`;
