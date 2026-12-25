@@ -119,23 +119,29 @@ async function apiState(page) {
     const pack = await get(`https://api.busuu.com/api/course-pack/course_pack_${lang}_complete`);
     const tmap = pack.body?.data?.translation_map ?? {};
     const tr = (m, k) => (typeof k === 'string' ? m?.[k]?.id?.value || m?.[k]?.en?.value || k : k ?? null);
-    let next = null;
+    const incomplete = [];
     for (const level of pack.body?.data?.course_pack?.structure ?? []) {
+      let perLevel = 0;
       for (const objective of level.structure ?? []) {
         const unit = objective.structure?.[0];
-        if (unit && map[objective.id]?.status !== 1) {
-          next = {
+        if (unit && map[objective.id]?.status !== 1 && perLevel < 8) {
+          perLevel += 1;
+          incomplete.push({
             level: level.level,
             objectiveId: objective.id,
             objectiveTitle: tr(tmap, objective.content?.title),
+            objectiveTitleEn: tmap?.[objective.content?.title]?.en?.value || null,
+            objectiveStatus: map[objective.id]?.status ?? null,
             unitId: unit.id,
             unitType: unit.type ?? null,
-          };
-          break;
+            unitStatus: map[unit.id]?.status ?? null,
+          });
         }
       }
-      if (next) break;
     }
+    // Level aktif dari URL timeline (mis. /dashboard/timeline/a2).
+    const currentLevel = (location.pathname.match(/timeline\/([a-z0-9]+)/i) || [])[1]?.toLowerCase();
+    const next = incomplete.find((item) => item.level === currentLevel) || incomplete[0] || null;
     let exercises = [];
     if (next) {
       const comp = await get(`https://api.busuu.com/api/v2/component/${next.unitId}`);
@@ -175,6 +181,7 @@ async function apiState(page) {
           }
         : null,
       next,
+      incomplete,
       exercises,
     };
   });
@@ -255,10 +262,23 @@ async function main() {
     steps.push(await snapshot(page, 'dashboard'));
     console.log(`Progress sebelum: exercisesDone=${before.exercisesDone} completed=${before.progressCompleted}/${before.progressEntries} next=${before.next?.unitId} (${before.exercises.length} exercise)`);
 
-    // Masuk alur learn: tombol praktik / mulai.
-    let entered = await clickButton(page, (t) => /praktik sekarang|practice now|lanjutkan belajar|continue learning/i.test(t));
+    // Masuk alur learn: klik judul objective berikutnya di timeline.
+    let entered = null;
+    const titles = [before.next?.objectiveTitle, before.next?.objectiveTitleEn].filter(Boolean);
+    for (const title of titles) {
+      const locator = page.getByText(title, { exact: false }).first();
+      if ((await locator.count().catch(() => 0)) > 0) {
+        await locator.scrollIntoViewIfNeeded().catch(() => {});
+        await locator.click({ timeout: 6_000 }).catch(() => {});
+        await settle(page, 1200);
+        await hideConsent(page);
+        steps.push({ ...(await snapshot(page, 'objective-click')), clicked: title });
+        entered = await clickButton(page, (t) => /^(mulai|start|lanjutkan|continue|belajar|learn)/i.test(t.trim()));
+        if (entered) break;
+        if (!/dashboard/.test(page.url())) { entered = title; break; }
+      }
+    }
     if (!entered) {
-      // Klik lesson card yang belum selesai: coba kartu-kartu dari belakang urutan timeline.
       const cards = page.locator('[data-testid="lesson_card"]');
       const total = await cards.count().catch(() => 0);
       for (let i = 0; i < total && !entered; i += 1) {
@@ -266,7 +286,7 @@ async function main() {
         await settle(page, 1000);
         await hideConsent(page);
         steps.push(await snapshot(page, `lesson-card-${i}`));
-        entered = await clickButton(page, (t) => /^(mulai|start|lanjutkan|continue)/i.test(t));
+        entered = await clickButton(page, (t) => /^(mulai|start|lanjutkan|continue)/i.test(t.trim()));
         if (!entered) await page.keyboard.press('Escape').catch(() => {});
       }
     }
