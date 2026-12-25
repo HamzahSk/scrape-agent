@@ -390,15 +390,20 @@ async function main() {
       console.log(`Token urutan: ${JSON.stringify(tokenQueue)}`);
       console.log(`Kandidat jawaban dari component: ${candidates.length}`);
       let idleRounds = 0;
+      let justAnswered = false;
       for (let round = 0; round < 60 && idleRounds < 3; round += 1) {
         await hideConsent(page);
         const snap = await snapshot(page, `solve-${round}`);
         steps.push(snap);
         const url = page.url();
-        if (/dashboard/.test(url) && round > 2) { actions.push({ round, action: 'back-at-dashboard' }); break; }
+        if (/dashboard\/timeline/.test(url) && round > 2) { actions.push({ round, action: 'back-at-dashboard' }); break; }
 
-        // Isi input teks dengan kandidat terpendek yang masuk akal.
         let acted = null;
+        if (justAnswered) {
+          acted = await clickButton(page, (t) => /^(lanjutkan|continue|berikutnya|next|selesai|finish)$/i.test(t.trim()));
+          if (acted) acted = `nav:${acted}`;
+          justAnswered = false;
+        }
         const input = page.locator('input[type="text"],input:not([type]),textarea').first();
         if ((await input.count().catch(() => 0)) > 0 && (await input.isVisible().catch(() => false))) {
           const value = candidates.find((c) => c.length <= 60) || '';
@@ -426,6 +431,7 @@ async function main() {
           acted = await clickButton(page, (t) => /^(periksa|check|cek jawaban|lanjutkan|lanjut|continue|berikutnya|next|selesai|finish|mulai|start|oke|ok)$/i.test(t.trim()));
           if (acted) acted = `nav:${acted}`;
         }
+        if (acted && /^(answer|token|fill):/.test(acted)) justAnswered = true;
         actions.push({ round, url: safeUrl(url), acted, buttons: snap.buttons.map((b) => b.text).slice(0, 20) });
         console.log(`Round ${round}: ${acted ?? '(tidak ada aksi)'} @ ${safeUrl(url)}`);
         idleRounds = acted ? 0 : idleRounds + 1;
