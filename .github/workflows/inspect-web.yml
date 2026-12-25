@@ -1,0 +1,65 @@
+name: Inspect Web (Chromium)
+
+# Inspect halaman login-required memakai Chromium di runner GitHub.
+# Cookie TIDAK pernah dikirim lewat chat/commit: simpan sebagai repository
+# secret bernama BUSU_COOKIE (Settings > Secrets and variables > Actions).
+# Isinya boleh header cookie ("a=1; b=2"), JSON Cookie-Editor, atau
+# Playwright storageState. Workflow ini hanya bisa dijalankan manual oleh
+# collaborator; secret tidak tersedia untuk fork/PR.
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "URL yang di-inspect"
+        type: string
+        default: "https://www.busuu.com/dashboard"
+      screenshot:
+        description: "Sertakan screenshot (artifact repo publik bisa diunduh orang lain)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: inspect-web-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Inspect with Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies & Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Inspect page
+        env:
+          INSPECT_URL: ${{ inputs.url }}
+          INSPECT_COOKIE: ${{ secrets.BUSU_COOKIE }}
+          INSPECT_SCREENSHOT: ${{ inputs.screenshot && '1' || '0' }}
+          INSPECT_OUTPUT_DIR: inspect-output
+        run: node scripts/inspect-web.mjs
+
+      - name: Upload inspect summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspect-web-${{ github.run_id }}
+          path: inspect-output/
+          if-no-files-found: ignore
+          retention-days: 1
