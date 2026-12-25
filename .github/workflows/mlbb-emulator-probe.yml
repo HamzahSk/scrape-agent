@@ -143,9 +143,6 @@ jobs:
           adb shell pm disable-user --user 0 com.google.android.setupwizard >/dev/null 2>&1 || true
           adb shell svc power stayon true || true
           adb shell settings put global verifier_verify_adb_installs 0 || true
-          # Resolusi lebih rendah agar swiftshader + translasi ARM32 ringan.
-          adb shell wm size 1920x864 || true
-          adb shell wm density 320 || true
           { adb shell getprop ro.product.cpu.abilist; adb shell getprop ro.dalvik.vm.native.bridge; adb shell wm size; } \
             | tee "$RUNNER_TEMP/out/device-props.txt"
 
@@ -188,7 +185,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tesseract-ocr >/dev/null
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tesseract-ocr python3-pil >/dev/null
           tesseract --version | head -1
 
       - name: Otomasi UI MLBB (birthday -> lobby -> cari target)

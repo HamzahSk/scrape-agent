@@ -64,13 +64,11 @@ def screenshot(name):
     return path
 
 
-def ocr(path):
-    """Return (full_text_lower, words) words=[(text,x,y,w,h,conf)]"""
-    try:
-        res = sh("tesseract", path, "stdout", "--psm", "11", "tsv", timeout=120)
-    except Exception as e:  # noqa: BLE001
-        print(f"  OCR gagal: {e}", flush=True)
-        return "", []
+SCREEN = [1920, 864]
+
+
+def _ocr_tsv(path):
+    res = sh("tesseract", path, "stdout", "--psm", "11", "tsv", timeout=120)
     words = []
     reader = csv.DictReader(io.StringIO(res.stdout), delimiter="\t",
                             quoting=csv.QUOTE_NONE)
@@ -84,8 +82,58 @@ def ocr(path):
                           int(row["width"]), int(row["height"]), conf))
         except (ValueError, KeyError, TypeError):
             continue
+    return words
+
+
+def ocr(path):
+    """OCR dua pass: normal + invert (teks putih di atas biru/gelap)."""
+    try:
+        from PIL import Image, ImageOps
+        img = Image.open(path)
+        SCREEN[0], SCREEN[1] = img.size
+        inv = path + ".inv.png"
+        ImageOps.invert(img.convert("RGB")).save(inv)
+    except Exception as e:  # noqa: BLE001
+        print(f"  PIL gagal: {e}", flush=True)
+        inv = None
+    words = []
+    seen = set()
+    for candidate in [path, inv]:
+        if not candidate:
+            continue
+        try:
+            for w in _ocr_tsv(candidate):
+                key = (w[0].lower(), w[1] // 20, w[2] // 20)
+                if key not in seen:
+                    seen.add(key)
+                    words.append(w)
+        except Exception as e:  # noqa: BLE001
+            print(f"  OCR gagal: {e}", flush=True)
+    if inv:
+        try:
+            os.unlink(inv)
+        except OSError:
+            pass
     full = " ".join(w[0] for w in words).lower()
     return full, words
+
+
+def blue_center_ratio(path):
+    """Proporsi piksel biru terang di tengah layar (hint fullscreen)."""
+    try:
+        from PIL import Image
+        img = Image.open(path).convert("RGB")
+        w, h = img.size
+        crop = img.crop((int(w * .35), int(h * .1), int(w * .65), int(h * .5)))
+        px = list(crop.resize((60, 40)).getdata())
+        blue = sum(1 for r, g, b in px if b > 180 and g > 90 and r < 90)
+        return blue / max(len(px), 1)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def tap_rel(fx, fy, label=""):
+    tap(SCREEN[0] * fx, SCREEN[1] * fy, label=label)
 
 
 def find(words, *phrases):
@@ -117,7 +165,7 @@ def snap_ocr(label):
     return text, words, path
 
 
-def dismiss_system(text, words):
+def dismiss_system(text, words, path=None):
     """Dialog ANR / hint fullscreen. Return True bila ada yang di-tap."""
     if "responding" in text:
         pos = find(words, "wait")
@@ -129,6 +177,9 @@ def dismiss_system(text, words):
         if pos:
             tap(*pos, label="Got it")
             return True
+    if path and blue_center_ratio(path) > 0.35:
+        tap_rel(0.61, 0.47, label="Got it (deteksi biru)")
+        return True
     return False
 
 
@@ -154,8 +205,8 @@ def main():
     name_typed = False
     # Maks ~14 menit fase menuju lobby.
     for i in range(48):
-        time.sleep(18 if i == 0 else 10)
-        text, words, _ = snap_ocr("boot" if i == 0 else "nav")
+        time.sleep(35 if i == 0 else 8)
+        text, words, shot = snap_ocr("boot" if i == 0 else "nav")
         pid = adb("shell", "pidof", PKG).stdout.strip()
         print(f"  pid={pid or '-'} elapsed={int(time.time()-start)}s", flush=True)
         if not pid:
@@ -163,7 +214,7 @@ def main():
             adb("shell", "monkey", "-p", PKG, "-c",
                 "android.intent.category.LAUNCHER", "1")
             continue
-        if dismiss_system(text, words):
+        if dismiss_system(text, words, shot):
             continue
         ok, hits = is_lobby(text)
         if ok:
@@ -182,7 +233,7 @@ def main():
                                    "create your", "name your"]):
             pos = find(words, "nickname", "name")
             # Tap area input di tengah layar lalu ketik.
-            tap(960, 430, label="input nama (tengah)")
+            tap_rel(0.5, 0.5, label="input nama (tengah)")
             type_text("RockyProbe26")
             name_typed = True
             snap_ocr("name-typed")
@@ -213,13 +264,13 @@ def main():
         if same == 2:
             # Mungkin tutorial battle: gerak joystick + serang.
             print("  coba gerak joystick + attack (tutorial?)", flush=True)
-            swipe(320, 650, 520, 650, 1500)
+            swipe(SCREEN[0]*.17, SCREEN[1]*.75, SCREEN[0]*.27, SCREEN[1]*.75, 1500)
             for _ in range(6):
-                tap(1720, 700, label="attack?")
+                tap_rel(0.9, 0.81, label="attack?")
                 time.sleep(1)
-            swipe(320, 650, 320, 450, 1500)
+            swipe(SCREEN[0]*.17, SCREEN[1]*.75, SCREEN[0]*.17, SCREEN[1]*.52, 1500)
             for _ in range(6):
-                tap(1720, 700, label="attack?")
+                tap_rel(0.9, 0.81, label="attack?")
                 time.sleep(1)
         elif same >= 4:
             print("  coba Back", flush=True)
@@ -233,17 +284,17 @@ def main():
 
     # --- Dari lobby: cari target lewat Friends/search ---
     time.sleep(5)
-    text, words, _ = snap_ocr("lobby")
-    dismiss_system(text, words)
+    text, words, shot = snap_ocr("lobby")
+    dismiss_system(text, words, shot)
     pos = find(words, "friends", "friend")
     if pos:
         tap(*pos, label="Friends")
     else:
         # Ikon friends biasanya kanan atas / kanan tengah lobby MLBB.
-        tap(1830, 120, label="ikon kanan-atas (friends?)")
+        tap_rel(0.95, 0.14, label="ikon kanan-atas (friends?)")
     time.sleep(6)
-    text, words, _ = snap_ocr("friends")
-    dismiss_system(text, words)
+    text, words, shot = snap_ocr("friends")
+    dismiss_system(text, words, shot)
     # Tab add/search friend.
     for label in ["add friends", "add friend", "search", "find"]:
         pos = find(words, label)
@@ -251,20 +302,20 @@ def main():
             tap(*pos, label=label)
             break
     time.sleep(5)
-    text, words, _ = snap_ocr("search-screen")
+    text, words, shot = snap_ocr("search-screen")
     # Tap kolom pencarian (OCR hint) lalu ketik ID target.
     pos = find(words, "search", "enter", "id", "nickname")
     if pos:
         tap(*pos, label="kolom search")
     else:
-        tap(960, 200, label="kolom search (tebakan atas)")
+        tap_rel(0.5, 0.23, label="kolom search (tebakan atas)")
     time.sleep(3)
     type_text(TARGET_ID)
     snap_ocr("search-typed")
     key(66)  # Enter
     time.sleep(8)
-    text, words, _ = snap_ocr("search-result")
-    dismiss_system(text, words)
+    text, words, shot = snap_ocr("search-result")
+    dismiss_system(text, words, shot)
     # Tap hasil: nickname target bila terbaca; JANGAN tap tombol Add.
     pos = find(words, TARGET_NAME, "mana")
     if pos:
@@ -272,13 +323,13 @@ def main():
     else:
         print("  nickname tidak terbaca OCR di hasil search", flush=True)
         # Tap area kiri hasil pertama (avatar/nama), hindari tombol Add kanan.
-        tap(500, 400, label="hasil pertama (kiri)")
+        tap_rel(0.26, 0.46, label="hasil pertama (kiri)")
     time.sleep(8)
-    text, words, _ = snap_ocr("profile-1")
-    dismiss_system(text, words)
+    text, words, shot = snap_ocr("profile-1")
+    dismiss_system(text, words, shot)
     # Scroll profil untuk statistik/hero/skin.
     for n in range(1, 4):
-        swipe(960, 700, 960, 300, 800)
+        swipe(SCREEN[0]*.5, SCREEN[1]*.81, SCREEN[0]*.5, SCREEN[1]*.35, 800)
         time.sleep(4)
         snap_ocr(f"profile-scroll-{n}")
     print("RESULT: fase search/profil selesai, lihat screenshot", flush=True)
