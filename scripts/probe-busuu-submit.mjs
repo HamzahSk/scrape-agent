@@ -290,6 +290,10 @@ async function main() {
       const snapText = steps[steps.length - 1]?.mainText || '';
       if (!/404|tidak dapat menemukan/i.test(snapText) && !/dashboard/.test(page.url())) { entered = lessonId; break; }
     }
+    if (entered) {
+      const dismiss = await clickButton(page, (t) => /^(jangan sekarang|not now|nanti saja|lewati|skip)$/i.test(t.trim()));
+      if (dismiss) { await hideConsent(page); steps.push({ ...(await snapshot(page, 'after-dismiss')), clicked: dismiss }); }
+    }
     const titles = entered ? [] : [before.next?.objectiveTitle, before.next?.objectiveTitleEn].filter(Boolean);
     for (const title of titles) {
       const locator = page.getByText(title, { exact: false }).first();
