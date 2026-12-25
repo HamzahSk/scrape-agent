@@ -255,12 +255,10 @@ def main():
             tap_rel(0.5, 0.5, label="birthday dropdown")
             time.sleep(4)
             text, words, shot = snap_ocr("birthday-picker")
-            # Picker tanggal: geser kolom tahun ke tahun dewasa bila ada
-            # roda scroll; kolom kira-kira Month/Day/Year di tengah.
-            for fx in (0.42, 0.5, 0.58):
-                swipe(SCREEN[0] * fx, SCREEN[1] * 0.62,
-                      SCREEN[0] * fx, SCREEN[1] * 0.38, 500)
-                time.sleep(1)
+            # Picker default 01-01-1970 (dewasa). Tutup picker dengan tap
+            # panah dropdown lagi agar tombol Continue terlihat.
+            tap_rel(0.59, 0.5, label="tutup birthday picker")
+            time.sleep(3)
             text, words, shot = snap_ocr("birthday-picked")
             pos = find(words, "confirm", "continue", "done", "ok")
             if pos:
