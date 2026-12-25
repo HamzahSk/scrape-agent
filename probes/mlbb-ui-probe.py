@@ -69,6 +69,7 @@ SCREEN = [1920, 864]
 
 def _ocr_tsv(path):
     res = sh("tesseract", path, "stdout", "--psm", "11", "tsv", timeout=120)
+    factor = 2 if ".half." in path else 1
     words = []
     reader = csv.DictReader(io.StringIO(res.stdout), delimiter="\t",
                             quoting=csv.QUOTE_NONE)
@@ -78,8 +79,10 @@ def _ocr_tsv(path):
             conf = float(row.get("conf") or -1)
             if not text or conf < 30:
                 continue
-            words.append((text, int(row["left"]), int(row["top"]),
-                          int(row["width"]), int(row["height"]), conf))
+            words.append((text, int(row["left"]) * factor,
+                          int(row["top"]) * factor,
+                          int(row["width"]) * factor,
+                          int(row["height"]) * factor, conf))
         except (ValueError, KeyError, TypeError):
             continue
     return words
@@ -91,14 +94,16 @@ def ocr(path):
         from PIL import Image, ImageOps
         img = Image.open(path)
         SCREEN[0], SCREEN[1] = img.size
-        inv = path + ".inv.png"
-        ImageOps.invert(img.convert("RGB")).save(inv)
+        half = img.convert("RGB").resize((img.width // 2, img.height // 2))
+        half.save(path + ".half.png")
+        inv = path + ".half.inv.png"
+        ImageOps.invert(half).save(inv)
     except Exception as e:  # noqa: BLE001
         print(f"  PIL gagal: {e}", flush=True)
         inv = None
     words = []
     seen = set()
-    for candidate in [path, inv]:
+    for candidate in [path + ".half.png", inv]:
         if not candidate:
             continue
         try:
@@ -109,9 +114,10 @@ def ocr(path):
                     words.append(w)
         except Exception as e:  # noqa: BLE001
             print(f"  OCR gagal: {e}", flush=True)
-    if inv:
+    for tmp in [path + ".half.png", inv]:
         try:
-            os.unlink(inv)
+            if tmp:
+                os.unlink(tmp)
         except OSError:
             pass
     full = " ".join(w[0] for w in words).lower()
@@ -203,9 +209,10 @@ def main():
     same = 0
     last_text = ""
     name_typed = False
+    birthday_tried = 0
     # Maks ~14 menit fase menuju lobby.
     for i in range(48):
-        time.sleep(35 if i == 0 else 8)
+        time.sleep(30 if i == 0 else 6)
         text, words, shot = snap_ocr("boot" if i == 0 else "nav")
         pid = adb("shell", "pidof", PKG).stdout.strip()
         print(f"  pid={pid or '-'} elapsed={int(time.time()-start)}s", flush=True)
@@ -238,6 +245,30 @@ def main():
             name_typed = True
             snap_ocr("name-typed")
             continue
+        # Dialog birthday: OCR sering gagal di teks putih/biru; layar
+        # sparse setelah loading hampir pasti dialog ini (koordinat dikenal
+        # dari screenshot tahap 1/2: dropdown tengah, Continue bawah).
+        if birthday_tried < 3 and (("birthday" in text) or
+                (len(text) < 60 and time.time() - start > 80)):
+            birthday_tried += 1
+            print(f"  birthday attempt {birthday_tried}: tap dropdown", flush=True)
+            tap_rel(0.5, 0.5, label="birthday dropdown")
+            time.sleep(4)
+            text, words, shot = snap_ocr("birthday-picker")
+            # Picker tanggal: geser kolom tahun ke tahun dewasa bila ada
+            # roda scroll; kolom kira-kira Month/Day/Year di tengah.
+            for fx in (0.42, 0.5, 0.58):
+                swipe(SCREEN[0] * fx, SCREEN[1] * 0.62,
+                      SCREEN[0] * fx, SCREEN[1] * 0.38, 500)
+                time.sleep(1)
+            text, words, shot = snap_ocr("birthday-picked")
+            pos = find(words, "confirm", "continue", "done", "ok")
+            if pos:
+                tap(*pos, label="birthday confirm")
+            else:
+                tap_rel(0.5, 0.72, label="birthday Continue (koordinat)")
+            time.sleep(6)
+            continue
         # Tombol-tombol umum, urutan prioritas.
         acted = False
         for label in ["continue", "skip", "confirm", "start game", "start",
@@ -261,7 +292,9 @@ def main():
             same = 0
             last_text = text
         print(f"  tidak ada aksi dikenali (same={same})", flush=True)
-        if same == 2:
+        if same == 2 and any(k in text for k in
+                             ["attack", "skill", "move", "tutorial",
+                              "enemy", "minion", "turret"]):
             # Mungkin tutorial battle: gerak joystick + serang.
             print("  coba gerak joystick + attack (tutorial?)", flush=True)
             swipe(SCREEN[0]*.17, SCREEN[1]*.75, SCREEN[0]*.27, SCREEN[1]*.75, 1500)
