@@ -154,11 +154,18 @@ async function apiState(page) {
     }
     // Level aktif dari URL timeline (mis. /dashboard/timeline/a2).
     const currentLevel = (location.pathname.match(/timeline\/([a-z0-9]+)/i) || [])[1]?.toLowerCase();
-    const next = incomplete.find((item) => item.level === currentLevel && !/speak|conversation|checkpoint/i.test(item.unitType || ''))
-      || incomplete.find((item) => item.level === currentLevel) || incomplete[0] || null;
+    let next = null;
+    let nextComponent = null;
+    for (const item of incomplete.filter((i) => i.level === currentLevel)) {
+      if (/speak|conversation|checkpoint|roleplay/i.test(item.unitType || '')) continue;
+      const comp = await get(`https://api.busuu.com/api/v2/component/${item.unitId}`);
+      const count = (comp.body?.structure ?? []).reduce((sum, a) => sum + (a.structure?.length ?? 0), 0);
+      if (count > 0) { next = item; nextComponent = comp; break; }
+    }
+    if (!next) next = incomplete.find((item) => item.level === currentLevel) || incomplete[0] || null;
     let exercises = [];
     if (next) {
-      const comp = await get(`https://api.busuu.com/api/v2/component/${next.unitId}`);
+      const comp = nextComponent || await get(`https://api.busuu.com/api/v2/component/${next.unitId}`);
       const resolve = (v) => {
         if (typeof v === 'string') {
           if (v.startsWith('entity_')) {
