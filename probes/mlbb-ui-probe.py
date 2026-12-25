@@ -77,7 +77,7 @@ def _ocr_tsv(path):
         try:
             text = (row.get("text") or "").strip()
             conf = float(row.get("conf") or -1)
-            if not text or conf < 30:
+            if not text or conf < 10:
                 continue
             words.append((text, int(row["left"]) * factor,
                           int(row["top"]) * factor,
@@ -98,12 +98,15 @@ def ocr(path):
         half.save(path + ".half.png")
         inv = path + ".half.inv.png"
         ImageOps.invert(half).save(inv)
+        # Teks putih di dialog biru: threshold terang -> hitam di putih.
+        thr = half.convert("L").point(lambda v: 0 if v > 165 else 255)
+        thr.save(path + ".half.thr.png")
     except Exception as e:  # noqa: BLE001
         print(f"  PIL gagal: {e}", flush=True)
         inv = None
     words = []
     seen = set()
-    for candidate in [path + ".half.png", inv]:
+    for candidate in [path + ".half.png", inv, path + ".half.thr.png"]:
         if not candidate:
             continue
         try:
@@ -114,7 +117,7 @@ def ocr(path):
                     words.append(w)
         except Exception as e:  # noqa: BLE001
             print(f"  OCR gagal: {e}", flush=True)
-    for tmp in [path + ".half.png", inv]:
+    for tmp in [path + ".half.png", inv, path + ".half.thr.png"]:
         try:
             if tmp:
                 os.unlink(tmp)
@@ -210,6 +213,7 @@ def main():
     last_text = ""
     name_typed = False
     birthday_tried = 0
+    sparse_count = 0
     # Maks ~14 menit fase menuju lobby.
     for i in range(48):
         time.sleep(30 if i == 0 else 6)
@@ -248,7 +252,7 @@ def main():
         # Dialog birthday: OCR sering gagal di teks putih/biru; layar
         # sparse setelah loading hampir pasti dialog ini (koordinat dikenal
         # dari screenshot tahap 1/2: dropdown tengah, Continue bawah).
-        if birthday_tried < 3 and (("birthday" in text) or
+        if birthday_tried < 1 and (("birthday" in text) or
                 (len(text) < 60 and time.time() - start > 80)):
             birthday_tried += 1
             print(f"  birthday attempt {birthday_tried}: tap dropdown", flush=True)
@@ -266,6 +270,15 @@ def main():
             else:
                 tap_rel(0.5, 0.72, label="birthday Continue (koordinat)")
             time.sleep(6)
+            continue
+        # Layar sparse (dialog biru OCR gagal): tombol emas biasanya
+        # Accept kanan-bawah / Continue tengah-bawah.
+        if len(text) < 60 and birthday_tried >= 1:
+            sparse_taps = [(0.595, 0.826), (0.5, 0.72), (0.5, 0.826)]
+            fx, fy = sparse_taps[sparse_count % len(sparse_taps)]
+            sparse_count += 1
+            tap_rel(fx, fy, label="sparse fallback (Accept/Continue?)")
+            time.sleep(5)
             continue
         # Tombol-tombol umum, urutan prioritas.
         acted = False
