@@ -1,8 +1,9 @@
 name: mlbb-emulator-probe
 
-# Tahap 1 riset jalur akun MLBB: buktikan com.mobile.legends bisa install +
-# launch di emulator CI dan dokumentasikan layar awalnya (screenshot +
-# uiautomator dump + logcat). TIDAK membuat akun, TIDAK login.
+# Riset MLBB emulator CI. Tahap 1 (terbukti): install + launch sampai
+# dialog birthday, role guest otomatis diterima server. Tahap 2: otomasi
+# UI OCR-guided sampai lobby, cari pemain target, buka profilnya.
+# TIDAK membuat akun, TIDAK connect email, TIDAK login, TIDAK add friend.
 
 on:
   workflow_dispatch:
@@ -24,7 +25,7 @@ env:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -60,11 +61,23 @@ jobs:
           sdkmanager --install "platform-tools" "emulator" "platforms;android-${ANDROID_API_LEVEL}" "$ANDROID_SYSTEM_IMAGE"
           emulator -accel-check
 
+      - name: Cache MLBB XAPK
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mlbb-cache
+          key: mlbb-xapk-apkpure-v1
+
       - name: Download MLBB XAPK via apkeep (APKPure)
         shell: bash
         run: |
           set -Eeuo pipefail
-          mkdir -p "$RUNNER_TEMP/mlbb" "$RUNNER_TEMP/out"
+          mkdir -p "$RUNNER_TEMP/mlbb" "$RUNNER_TEMP/out" "$RUNNER_TEMP/mlbb-cache"
+          if ls "$RUNNER_TEMP/mlbb-cache"/*.xapk >/dev/null 2>&1; then
+            echo "XAPK dari cache"
+            cp "$RUNNER_TEMP/mlbb-cache"/*.xapk "$RUNNER_TEMP/mlbb/"
+            ls -lah "$RUNNER_TEMP/mlbb"
+            exit 0
+          fi
           curl -fsSL -o "$RUNNER_TEMP/apkeep" \
             https://github.com/EFForg/apkeep/releases/latest/download/apkeep-x86_64-unknown-linux-gnu
           chmod +x "$RUNNER_TEMP/apkeep"
@@ -76,6 +89,7 @@ jobs:
             || "$RUNNER_TEMP/apkeep" -a "$MLBB_PACKAGE" -d apk-pure -o 'acknowledge_dangers=true,arch=arm64-v8a' .
           ls -lah
           file ./* || true
+          cp ./*.xapk "$RUNNER_TEMP/mlbb-cache/" 2>/dev/null || true
 
       - name: Create AVD
         shell: bash
@@ -129,6 +143,9 @@ jobs:
           adb shell pm disable-user --user 0 com.google.android.setupwizard >/dev/null 2>&1 || true
           adb shell svc power stayon true || true
           adb shell settings put global verifier_verify_adb_installs 0 || true
+          # Resolusi lebih rendah agar swiftshader + translasi ARM32 ringan.
+          adb shell wm size 1920x864 || true
+          adb shell wm density 320 || true
           { adb shell getprop ro.product.cpu.abilist; adb shell getprop ro.dalvik.vm.native.bridge; adb shell wm size; } \
             | tee "$RUNNER_TEMP/out/device-props.txt"
 
@@ -166,29 +183,26 @@ jobs:
           adb shell dumpsys package "$MLBB_PACKAGE" | grep -E 'versionName|versionCode|primaryCpuAbi|codePath' | head -10 \
             | tee "$RUNNER_TEMP/out/package-info.txt" || true
 
-      - name: Launch MLBB + screenshot berkala
+      - name: Install tesseract (OCR otomasi UI)
         shell: bash
         run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tesseract-ocr >/dev/null
+          tesseract --version | head -1
+
+      - name: Otomasi UI MLBB (birthday -> lobby -> cari target)
+        shell: bash
+        env:
+          OUT_DIR: ${{ runner.temp }}/out
+          TARGET_ID: "1020058195"
+          TARGET_ZONE: "13091"
+          TARGET_NAME: "mana_ketehek"
+        run: |
           set -uo pipefail
-          adb logcat -c || true
-          adb shell monkey -p "$MLBB_PACKAGE" -c android.intent.category.LAUNCHER 1 \
-            2>&1 | tee "$RUNNER_TEMP/out/launch.txt"
-          for t in 30 60 120 240 420; do
-            sleep $(( t == 30 ? 30 : t == 60 ? 30 : t == 120 ? 60 : t == 240 ? 120 : 180 ))
-            echo "=== t=${t}s pid=$(adb shell pidof $MLBB_PACKAGE 2>/dev/null | tr -d '\r') ==="
-            # Dialog ANR "Process system isn't responding" muncul di atas game
-            # (swiftshader berat); tap "Wait" (koordinat landscape 2400x1080)
-            # sebelum screenshot berikutnya agar layar game terlihat.
-            adb shell input tap 720 660 || true
-            sleep 3
-            adb exec-out screencap -p > "$RUNNER_TEMP/out/mlbb-${t}s.png" || true
-            timeout 60 adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
-            adb pull /sdcard/window_dump.xml "$RUNNER_TEMP/out/window-${t}s.xml" >/dev/null 2>&1 || true
-            adb shell dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity|ResumedActivity' | head -3 || true
-          done
+          python3 probes/mlbb-ui-probe.py 2>&1 | tee "$RUNNER_TEMP/out/ui-probe.log"
           adb shell pidof "$MLBB_PACKAGE" | tee "$RUNNER_TEMP/out/pid.txt" || echo "proses tidak jalan" | tee "$RUNNER_TEMP/out/pid.txt"
           adb logcat -d -t 3000 > "$RUNNER_TEMP/out/logcat.txt" 2>/dev/null || true
-          grep -iE 'mobile.legends|fatal|androidruntime|crash' "$RUNNER_TEMP/out/logcat.txt" | tail -50 || true
           ls -lah "$RUNNER_TEMP/out"
 
       - name: Upload artifact
