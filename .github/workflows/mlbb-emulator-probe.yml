@@ -173,9 +173,14 @@ jobs:
           adb logcat -c || true
           adb shell monkey -p "$MLBB_PACKAGE" -c android.intent.category.LAUNCHER 1 \
             2>&1 | tee "$RUNNER_TEMP/out/launch.txt"
-          for t in 30 60 120 240; do
-            sleep $(( t == 30 ? 30 : t == 60 ? 30 : t == 120 ? 60 : 120 ))
+          for t in 30 60 120 240 420; do
+            sleep $(( t == 30 ? 30 : t == 60 ? 30 : t == 120 ? 60 : t == 240 ? 120 : 180 ))
             echo "=== t=${t}s pid=$(adb shell pidof $MLBB_PACKAGE 2>/dev/null | tr -d '\r') ==="
+            # Dialog ANR "Process system isn't responding" muncul di atas game
+            # (swiftshader berat); tap "Wait" (koordinat landscape 2400x1080)
+            # sebelum screenshot berikutnya agar layar game terlihat.
+            adb shell input tap 720 660 || true
+            sleep 3
             adb exec-out screencap -p > "$RUNNER_TEMP/out/mlbb-${t}s.png" || true
             timeout 60 adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
             adb pull /sdcard/window_dump.xml "$RUNNER_TEMP/out/window-${t}s.xml" >/dev/null 2>&1 || true
