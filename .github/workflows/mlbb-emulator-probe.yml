@@ -1,0 +1,190 @@
+name: mlbb-emulator-probe
+
+# Tahap 1 riset jalur akun MLBB: buktikan com.mobile.legends bisa install +
+# launch di emulator CI dan dokumentasikan layar awalnya (screenshot +
+# uiautomator dump + logcat). TIDAK membuat akun, TIDAK login.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_API_LEVEL: "34"
+  ANDROID_SYSTEM_IMAGE: "system-images;android-34;google_apis_playstore;x86_64"
+  ANDROID_AVD_NAME: "mlbb_avd"
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  MLBB_PACKAGE: com.mobile.legends
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Enable KVM
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules || true
+          sudo udevadm trigger --name-match=kvm || true
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
+
+      - name: Cache Android system image
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_SDK_ROOT }}/system-images
+          key: android-sysimg-${{ runner.os }}-api${{ env.ANDROID_API_LEVEL }}-playstore-v1
+
+      - name: Install emulator & system image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          (yes || true) | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "emulator" "platforms;android-${ANDROID_API_LEVEL}" "$ANDROID_SYSTEM_IMAGE"
+          emulator -accel-check
+
+      - name: Download MLBB XAPK via apkeep (APKPure)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/mlbb" "$RUNNER_TEMP/out"
+          curl -fsSL -o "$RUNNER_TEMP/apkeep" \
+            https://github.com/EFForg/apkeep/releases/latest/download/apkeep-x86_64-unknown-linux-gnu
+          chmod +x "$RUNNER_TEMP/apkeep"
+          "$RUNNER_TEMP/apkeep" --version || true
+          cd "$RUNNER_TEMP/mlbb"
+          "$RUNNER_TEMP/apkeep" -a "$MLBB_PACKAGE" -d apk-pure .
+          ls -lah
+          file ./* || true
+
+      - name: Create AVD
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd \
+            --name "$ANDROID_AVD_NAME" \
+            --package "$ANDROID_SYSTEM_IMAGE" \
+            --device "pixel_6" \
+            --force
+          avd_config="$ANDROID_AVD_HOME/$ANDROID_AVD_NAME.avd/config.ini"
+          cat >> "$avd_config" <<'EOF'
+          hw.ramSize=6144
+          hw.keyboard=yes
+          disk.dataPartition.size=16G
+          hw.cpu.ncore=4
+          EOF
+
+      - name: Boot emulator
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH" >> "$GITHUB_ENV"
+          export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$RUNNER_TEMP/avd}"
+          adb kill-server >/dev/null 2>&1 || true
+          adb start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd "$ANDROID_AVD_NAME" \
+            -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+            -gpu swiftshader_indirect -memory 6144 -cores 4 -accel on \
+            > "$RUNNER_TEMP/out/emulator.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/emulator.pid"
+          deadline=$(( SECONDS + 900 ))
+          booted=""
+          while (( SECONDS < deadline )); do
+            if adb get-state 2>/dev/null | grep -qx 'device'; then
+              if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+                booted=yes; break
+              fi
+            fi
+            sleep 5
+          done
+          [[ "$booted" == "yes" ]] || { echo "::error::emulator boot timeout"; tail -n 100 "$RUNNER_TEMP/out/emulator.log"; exit 1; }
+          adb shell input keyevent 82 || true
+          adb shell settings put global device_provisioned 1 || true
+          adb shell settings put secure user_setup_complete 1 || true
+          adb shell pm disable-user --user 0 com.google.android.setupwizard >/dev/null 2>&1 || true
+          adb shell svc power stayon true || true
+          adb shell settings put global verifier_verify_adb_installs 0 || true
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getprop ro.dalvik.vm.native.bridge || true
+          adb shell wm size
+
+      - name: Install MLBB (XAPK splits + OBB)
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP/mlbb"
+          ls -lah | tee "$RUNNER_TEMP/out/download-list.txt"
+          xapk="$(ls *.xapk 2>/dev/null | head -1 || true)"
+          apk="$(ls *.apk 2>/dev/null | head -1 || true)"
+          if [[ -n "$xapk" ]]; then
+            mkdir -p extracted && unzip -o "$xapk" -d extracted >/dev/null
+            find extracted -type f | tee "$RUNNER_TEMP/out/xapk-contents.txt"
+            mapfile -t apks < <(find extracted -name '*.apk' | sort)
+            echo "APK splits: ${apks[*]}"
+            # MLBB native libs arm64; image playstore x86_64 punya ndk_translation,
+            # jadi paksa ABI arm64-v8a bila split-nya ada.
+            adb install-multiple -r -g --abi arm64-v8a "${apks[@]}" 2>&1 | tee "$RUNNER_TEMP/out/install.txt" \
+              || adb install-multiple -r -g "${apks[@]}" 2>&1 | tee -a "$RUNNER_TEMP/out/install.txt"
+            obb="$(find extracted -name '*.obb' | head -1 || true)"
+            if [[ -n "$obb" ]]; then
+              adb shell mkdir -p "/sdcard/Android/obb/$MLBB_PACKAGE"
+              adb push "$obb" "/sdcard/Android/obb/$MLBB_PACKAGE/" | tee -a "$RUNNER_TEMP/out/install.txt"
+            fi
+          elif [[ -n "$apk" ]]; then
+            adb install -r -g --abi arm64-v8a "$apk" 2>&1 | tee "$RUNNER_TEMP/out/install.txt" \
+              || adb install -r -g "$apk" 2>&1 | tee -a "$RUNNER_TEMP/out/install.txt"
+          else
+            echo "::error::tidak ada .xapk/.apk hasil unduhan"
+            exit 1
+          fi
+          adb shell pm list packages | grep "$MLBB_PACKAGE" || true
+          adb shell dumpsys package "$MLBB_PACKAGE" | grep -E 'versionName|versionCode|primaryCpuAbi|codePath' | head -10 \
+            | tee "$RUNNER_TEMP/out/package-info.txt" || true
+
+      - name: Launch MLBB + screenshot berkala
+        shell: bash
+        run: |
+          set -uo pipefail
+          adb logcat -c || true
+          adb shell monkey -p "$MLBB_PACKAGE" -c android.intent.category.LAUNCHER 1 \
+            2>&1 | tee "$RUNNER_TEMP/out/launch.txt"
+          for t in 30 60 120 240; do
+            sleep $(( t == 30 ? 30 : t == 60 ? 30 : t == 120 ? 60 : 120 ))
+            echo "=== t=${t}s pid=$(adb shell pidof $MLBB_PACKAGE 2>/dev/null | tr -d '\r') ==="
+            adb exec-out screencap -p > "$RUNNER_TEMP/out/mlbb-${t}s.png" || true
+            timeout 60 adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/window_dump.xml "$RUNNER_TEMP/out/window-${t}s.xml" >/dev/null 2>&1 || true
+            adb shell dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity|ResumedActivity' | head -3 || true
+          done
+          adb shell pidof "$MLBB_PACKAGE" | tee "$RUNNER_TEMP/out/pid.txt" || echo "proses tidak jalan" | tee "$RUNNER_TEMP/out/pid.txt"
+          adb logcat -d -t 3000 > "$RUNNER_TEMP/out/logcat.txt" 2>/dev/null || true
+          grep -iE 'mobile.legends|fatal|androidruntime|crash' "$RUNNER_TEMP/out/logcat.txt" | tail -50 || true
+          ls -lah "$RUNNER_TEMP/out"
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlbb-emulator-probe
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+          if-no-files-found: ignore
