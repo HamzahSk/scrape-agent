@@ -415,7 +415,7 @@ async function main() {
         }
         if (!acted && tokenQueue.length) {
           const token = tokenQueue[0];
-          acted = await clickButton(page, (t) => t.trim() === token);
+          acted = await clickButton(page, (t) => t.trim() === token || t.trim().startsWith(`${token} `));
           if (acted) { tokenQueue.shift(); acted = `token:${acted}`; }
         }
         if (!acted) {
@@ -431,7 +431,7 @@ async function main() {
           acted = await clickButton(page, (t) => /^(periksa|check|cek jawaban|lanjutkan|lanjut|continue|berikutnya|next|selesai|finish|mulai|start|oke|ok)$/i.test(t.trim()));
           if (acted) acted = `nav:${acted}`;
         }
-        if (acted && /^(answer|token|fill):/.test(acted)) justAnswered = true;
+        if (acted && /^(answer|fill):/.test(acted)) justAnswered = true;
         actions.push({ round, url: safeUrl(url), acted, buttons: snap.buttons.map((b) => b.text).slice(0, 20) });
         console.log(`Round ${round}: ${acted ?? '(tidak ada aksi)'} @ ${safeUrl(url)}`);
         idleRounds = acted ? 0 : idleRounds + 1;
