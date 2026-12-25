@@ -111,6 +111,7 @@ async function probeVideoFormat(url) {
     bytes: buffer.length,
     ftypBrand: buffer.toString('ascii', 8, 12),
     boxes,
+    codecs: ['avc1', 'hev1', 'hvc1', 'mp4v', 'vp09', 'av01', 'mp4a', 'Opus'].filter((codec) => buffer.includes(codec)),
     fragmented: boxes.some((box) => box.type === 'moof'),
     moovBeforeMdat: boxes.findIndex((box) => box.type === 'moov') < boxes.findIndex((box) => box.type === 'mdat'),
   };
