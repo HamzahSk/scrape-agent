@@ -297,18 +297,19 @@ async function main() {
       }
     }
     if (!entered) {
-      // Klik lesson_card pertama yang belum ada completed_check.
-      const clickedCard = await page.evaluate(() => {
-        const cards = [...document.querySelectorAll('[data-testid="lesson_card"]')];
-        const target = cards.find((card) => !card.querySelector('[data-testid="completed_check"]'));
-        if (!target) return null;
-        target.scrollIntoView({ block: 'center' });
-        target.click();
-        return (target.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-      }).catch(() => null);
-      await settle(page, 1500);
-      await hideConsent(page);
-      steps.push({ ...(await snapshot(page, 'incomplete-card')), clicked: clickedCard });
+      // Tombol node lesson berlabel aria 'animation'; klik beberapa kandidat.
+      const animButtons = page.locator('button').filter({ hasText: /^animation$/ });
+      const animTotal = await animButtons.count().catch(() => 0);
+      for (let i = 0; i < Math.min(animTotal, 8) && !entered; i += 1) {
+        await animButtons.nth(i).scrollIntoViewIfNeeded().catch(() => {});
+        await animButtons.nth(i).click({ timeout: 5_000 }).catch(() => {});
+        await settle(page, 1500);
+        await hideConsent(page);
+        steps.push({ ...(await snapshot(page, `anim-${i}`)), clicked: `animation[${i}]` });
+        if (!/dashboard\/timeline/.test(page.url())) { entered = `animation[${i}]`; break; }
+        entered = await clickButton(page, (t) => /mulai|start|lanjutkan|continue|belajar/i.test(t));
+        if (!entered) await page.keyboard.press('Escape').catch(() => {});
+      }
       entered = await clickButton(page, (t) => /mulai|start|lanjutkan|continue|belajar/i.test(t));
       if (!entered) {
         // Tombol dialog mungkin bukan <button>: klik elemen teks persis.
@@ -397,7 +398,7 @@ async function main() {
       for (const src of scripts) {
         try {
           const text = await (await fetch(src)).text();
-          for (const kw of ['v3/progress', 'LEARNING_PROGRESS', 'markEntity', 'mark_entity', 'users/events']) {
+          for (const kw of ['transactionId', 'LEARNING_PROGRESS_EVENTS', '/learning/']) {
             let idx = 0; let n = 0;
             while (n < 8 && (idx = text.indexOf(kw, idx)) >= 0) {
               contexts.push(text.slice(Math.max(0, idx - 300), idx + 420));
