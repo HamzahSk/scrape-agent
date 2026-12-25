@@ -417,9 +417,8 @@ async function main() {
           acted = await clickButton(page, (t) => {
             const clean = t.trim();
             if (!clean || NAV_WORDS.test(clean)) return false;
-            return candidates.some((c) => c.toLowerCase() === clean.toLowerCase()
-              || clean.toLowerCase().includes(c.toLowerCase())
-              || c.toLowerCase().includes(clean.toLowerCase()));
+            if (/^(pengaturan|settings|play|pause|close|shift\+k)$/i.test(clean)) return false;
+            return candidates.some((c) => c.toLowerCase() === clean.toLowerCase());
           });
           if (acted) acted = `answer:${acted.slice(0, 60)}`;
         }
