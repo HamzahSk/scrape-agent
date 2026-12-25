@@ -298,7 +298,7 @@ async function main() {
     }
     if (!entered) {
       // Tombol node lesson berlabel aria 'animation'; klik beberapa kandidat.
-      const animButtons = page.locator('button').filter({ hasText: /^animation$/ });
+      const animButtons = page.getByRole('button', { name: 'animation' });
       const animTotal = await animButtons.count().catch(() => 0);
       for (let i = 0; i < Math.min(animTotal, 8) && !entered; i += 1) {
         await animButtons.nth(i).scrollIntoViewIfNeeded().catch(() => {});
