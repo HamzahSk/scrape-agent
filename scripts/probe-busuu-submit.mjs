@@ -427,7 +427,7 @@ async function main() {
             const clean = t.trim();
             if (!clean || NAV_WORDS.test(clean)) return false;
             if (/^(pengaturan|settings|play|pause|close|shift\+k)$/i.test(clean)) return false;
-            return candidates.some((c) => c.toLowerCase() === clean.toLowerCase());
+            return candidates.some((c) => c.toLowerCase() === clean.toLowerCase() || clean.toLowerCase().endsWith(` ${c.toLowerCase()}`));
           });
           if (acted) acted = `answer:${acted.slice(0, 60)}`;
         }
@@ -439,6 +439,7 @@ async function main() {
         actions.push({ round, url: safeUrl(url), acted, buttons: snap.buttons.map((b) => b.text).slice(0, 20) });
         console.log(`Round ${round}: ${acted ?? '(tidak ada aksi)'} @ ${safeUrl(url)}`);
         idleRounds = acted ? 0 : idleRounds + 1;
+        if (actions.filter((a) => a.url === safeUrl(url) && a.acted === acted).length > 8) break;
         if (!acted) await page.waitForTimeout(1500);
       }
     }
