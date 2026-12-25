@@ -154,7 +154,8 @@ async function apiState(page) {
     }
     // Level aktif dari URL timeline (mis. /dashboard/timeline/a2).
     const currentLevel = (location.pathname.match(/timeline\/([a-z0-9]+)/i) || [])[1]?.toLowerCase();
-    const next = incomplete.find((item) => item.level === currentLevel) || incomplete[0] || null;
+    const next = incomplete.find((item) => item.level === currentLevel && !/speak|conversation|checkpoint/i.test(item.unitType || ''))
+      || incomplete.find((item) => item.level === currentLevel) || incomplete[0] || null;
     let exercises = [];
     if (next) {
       const comp = await get(`https://api.busuu.com/api/v2/component/${next.unitId}`);
@@ -292,7 +293,15 @@ async function main() {
     }
     if (entered) {
       const dismiss = await clickButton(page, (t) => /^(jangan sekarang|not now|nanti saja|lewati|skip)$/i.test(t.trim()));
-      if (dismiss) { await hideConsent(page); steps.push({ ...(await snapshot(page, 'after-dismiss')), clicked: dismiss }); }
+      if (dismiss) {
+        await hideConsent(page);
+        steps.push({ ...(await snapshot(page, 'after-dismiss')), clicked: dismiss });
+        for (let i = 0; i < 10; i += 1) {
+          const cont = await clickButton(page, (t) => /^lanjutkan$/i.test(t.trim()));
+          if (cont) { steps.push({ ...(await snapshot(page, 'after-ad')), clicked: cont }); break; }
+          await page.waitForTimeout(3000);
+        }
+      }
     }
     const titles = entered ? [] : [before.next?.objectiveTitle, before.next?.objectiveTitleEn].filter(Boolean);
     for (const title of titles) {
