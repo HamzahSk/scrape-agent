@@ -1,0 +1,62 @@
+name: Busuu Submit Probe
+
+# Probe endpoint submit jawaban Busuu memakai Chromium + cookie dari
+# repository secret BUSU_COOKIE. Mode explore hanya memetakan layar lesson;
+# mode solve menyelesaikan satu lesson berikutnya (izin user) untuk
+# menangkap payload submit. Artifact retensi 1 hari, dihapus setelah analisis.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "explore (tanpa menjawab) atau solve (selesaikan 1 lesson)"
+        required: true
+        default: explore
+        type: choice
+        options:
+          - explore
+          - solve
+
+concurrency:
+  group: busuu-submit-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe Busuu submit endpoint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies & Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Probe Busuu submit
+        env:
+          BUSU_COOKIE: ${{ secrets.BUSU_COOKIE }}
+          BUSUU_SUBMIT_MODE: ${{ inputs.mode }}
+          BUSUU_SUBMIT_OUTPUT_DIR: busuu-submit-output
+        run: node scripts/probe-busuu-submit.mjs
+
+      - name: Upload probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: busuu-submit-probe-${{ github.run_id }}
+          path: busuu-submit-output/
+          if-no-files-found: ignore
+          retention-days: 1
