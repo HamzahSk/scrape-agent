@@ -67,7 +67,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/apkeep"
           "$RUNNER_TEMP/apkeep" --version || true
           cd "$RUNNER_TEMP/mlbb"
-          "$RUNNER_TEMP/apkeep" -a "$MLBB_PACKAGE" -d apk-pure .
+          "$RUNNER_TEMP/apkeep" -a "$MLBB_PACKAGE" -d apk-pure --accept-tos .
           ls -lah
           file ./* || true
 
