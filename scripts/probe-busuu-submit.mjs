@@ -81,7 +81,17 @@ async function snapshot(page, label) {
         placeholder: el.getAttribute('placeholder') || '',
         aria: el.getAttribute('aria-label') || '',
       })),
-      mainText: text(document.querySelector('main') || document.body).slice(0, 1500),
+      mainText: text(document.body).slice(0, 4000),
+      clickables: [...document.querySelectorAll('[data-testid],a[href]')]
+        .filter(visible)
+        .map((el) => ({
+          tag: el.tagName.toLowerCase(),
+          testid: el.getAttribute('data-testid') || '',
+          text: text(el).slice(0, 100),
+          href: el.href || '',
+        }))
+        .filter((c) => c.text || c.testid)
+        .slice(0, 120),
     };
   }).catch(() => ({ headings: [], buttons: [], inputs: [], mainText: '' }));
   return {
@@ -90,6 +100,7 @@ async function snapshot(page, label) {
     headings: data.headings.map(redact),
     buttons: data.buttons.map((b) => ({ ...b, text: redact(b.text), aria: redact(b.aria) })),
     inputs: data.inputs,
+    clickables: (data.clickables || []).map((c) => ({ ...c, text: redact(c.text), href: c.href ? safeUrl(c.href) : '' })),
     mainText: redact(data.mainText),
   };
 }
@@ -354,6 +365,20 @@ async function main() {
       console.log(`Progress sesudah: exercisesDone=${after.exercisesDone} completed=${after.progressCompleted}/${after.progressEntries} next=${after.next?.unitId}`);
     }
 
+    const bundleHints = await page.evaluate(async () => {
+      const scripts = [...document.querySelectorAll('script[src]')].map((el) => el.src)
+        .filter((src) => src.includes('busuu')).slice(0, 20);
+      const found = new Set();
+      for (const src of scripts) {
+        try {
+          const text = await (await fetch(src)).text();
+          for (const m of text.matchAll(/["'`](\/(?:api|progress|users|learn|lesson|courses?|dashboard)[A-Za-z0-9/_-]{2,80})["'`]/g)) found.add(m[1]);
+          for (const m of text.matchAll(/["'`](https:\/\/api\.busuu\.com\/[A-Za-z0-9/_-]{2,80})["'`]/g)) found.add(m[1]);
+        } catch {}
+      }
+      return [...found].sort().slice(0, 300);
+    }).catch(() => []);
+    console.log(`Bundle hints: ${bundleHints.join(' ')}`);
     const writes = calls.filter((c) => c.method !== 'GET');
     const report = {
       mode: MODE,
@@ -361,6 +386,7 @@ async function main() {
       after: after ? { ...after, exercises: undefined } : null,
       steps,
       actions,
+      bundleHints,
       writeCalls: writes,
       apiCalls: calls.filter((c) => c.url.includes('api.busuu.com')),
     };
