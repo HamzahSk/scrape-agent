@@ -296,7 +296,7 @@ async function main() {
       await hideConsent(page);
       steps.push({ ...(await snapshot(page, 'direct-lesson-route')), clicked: lessonId });
       const snapText = steps[steps.length - 1]?.mainText || '';
-      if (!/404|tidak dapat menemukan/i.test(snapText) && !/dashboard/.test(page.url())) { entered = lessonId; break; }
+      if (!/404|tidak dapat menemukan/i.test(snapText) && /\/(learning|ads)\//.test(page.url())) { entered = lessonId; break; }
     }
     if (entered) {
       const dismiss = await clickButton(page, (t) => /^(jangan sekarang|not now|nanti saja|lewati|skip)$/i.test(t.trim()));
