@@ -280,7 +280,10 @@ async function main() {
     let entered = await clickButton(page, (t) => /^belajar$/i.test(t.trim()));
     if (entered) { await hideConsent(page); steps.push({ ...(await snapshot(page, 'nav-belajar')), clicked: entered }); entered = null; }
     for (const lessonId of [`${before.next?.objectiveId}/${before.next?.unitId}`, before.next?.objectiveId].filter(Boolean)) {
-      await page.goto(`https://www.busuu.com/learning/course/start/${lessonId}`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+      await page.evaluate((path) => {
+        history.pushState({}, '', path);
+        dispatchEvent(new PopStateEvent('popstate'));
+      }, `/learning/course/start/${lessonId}`).catch(() => {});
       await settle(page);
       await hideConsent(page);
       steps.push({ ...(await snapshot(page, 'direct-lesson-route')), clicked: lessonId });
