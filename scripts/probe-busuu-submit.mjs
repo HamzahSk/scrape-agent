@@ -277,7 +277,8 @@ async function main() {
     console.log(`Progress sebelum: exercisesDone=${before.exercisesDone} completed=${before.progressCompleted}/${before.progressEntries} next=${before.next?.unitId} (${before.exercises.length} exercise)`);
 
     // Masuk alur learn: klik judul objective berikutnya di timeline.
-    let entered = null;
+    let entered = await clickButton(page, (t) => /^belajar$/i.test(t.trim()));
+    if (entered) { await hideConsent(page); steps.push({ ...(await snapshot(page, 'nav-belajar')), clicked: entered }); entered = null; }
     const titles = [before.next?.objectiveTitle, before.next?.objectiveTitleEn].filter(Boolean);
     for (const title of titles) {
       const locator = page.getByText(title, { exact: false }).first();
@@ -396,10 +397,10 @@ async function main() {
       for (const src of scripts) {
         try {
           const text = await (await fetch(src)).text();
-          for (const kw of ['mark_entity', 'users/events', 'progress/', 'completed', 'submit', 'exercise']) {
+          for (const kw of ['v3/progress', 'LEARNING_PROGRESS', 'markEntity', 'mark_entity', 'users/events']) {
             let idx = 0; let n = 0;
-            while (n < 4 && (idx = text.indexOf(kw, idx)) >= 0) {
-              contexts.push(text.slice(Math.max(0, idx - 160), idx + 220));
+            while (n < 8 && (idx = text.indexOf(kw, idx)) >= 0) {
+              contexts.push(text.slice(Math.max(0, idx - 300), idx + 420));
               idx += kw.length; n += 1;
             }
           }
