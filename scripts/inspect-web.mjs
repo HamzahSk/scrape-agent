@@ -25,11 +25,17 @@ export function redact(text) {
     .trim();
 }
 
-/** Buang query string (sering berisi token) dari URL network log. */
+/** Buang query string dan ID pengguna dari URL network log. */
 export function safeUrl(raw) {
   try {
     const url = new URL(raw);
-    return `${url.origin}${url.pathname}`;
+    const pathname = url.pathname
+      .replace(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+        '[id]',
+      )
+      .replace(/\/\d{6,}(?=\/|$)/g, '/[id]');
+    return `${url.origin}${pathname}`;
   } catch {
     return redact(raw);
   }

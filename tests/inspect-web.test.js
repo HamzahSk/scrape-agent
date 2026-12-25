@@ -61,3 +61,14 @@ test('safeUrl membuang query string', () => {
     'https://www.busuu.com/api/me',
   );
 });
+
+test('safeUrl meredaksi ID pengguna di path', () => {
+  assert.equal(
+    safeUrl('https://api.busuu.com/progress/users/123456789/stats'),
+    'https://api.busuu.com/progress/users/[id]/stats',
+  );
+  assert.equal(
+    safeUrl('https://api.busuu.com/programmes/users/11111111-2222-3333-4444-555555555555'),
+    'https://api.busuu.com/programmes/users/[id]',
+  );
+});
