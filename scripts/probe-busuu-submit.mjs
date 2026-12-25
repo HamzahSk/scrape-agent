@@ -82,6 +82,7 @@ async function snapshot(page, label) {
         aria: el.getAttribute('aria-label') || '',
       })),
       mainText: text(document.body).slice(0, 4000),
+      dialogs: [...document.querySelectorAll('[role="dialog"],dialog')].map((el) => text(el).slice(0, 800)),
       clickables: [...document.querySelectorAll('[data-testid],a[href]')]
         .filter(visible)
         .map((el) => ({
@@ -100,6 +101,7 @@ async function snapshot(page, label) {
     headings: data.headings.map(redact),
     buttons: data.buttons.map((b) => ({ ...b, text: redact(b.text), aria: redact(b.aria) })),
     inputs: data.inputs,
+    dialogs: (data.dialogs || []).map(redact),
     clickables: (data.clickables || []).map((c) => ({ ...c, text: redact(c.text), href: c.href ? safeUrl(c.href) : '' })),
     mainText: redact(data.mainText),
   };
@@ -294,15 +296,29 @@ async function main() {
       }
     }
     if (!entered) {
-      const cards = page.locator('[data-testid="lesson_card"]');
-      const total = await cards.count().catch(() => 0);
-      for (let i = 0; i < Math.min(total, 12) && !entered; i += 1) {
-        await cards.nth(i).click({ timeout: 5_000 }).catch(() => {});
-        await settle(page, 1000);
-        await hideConsent(page);
-        steps.push(await snapshot(page, `lesson-card-${i}`));
-        entered = await clickButton(page, (t) => /^(mulai|start|lanjutkan|continue)/i.test(t.trim()));
-        if (!entered) await page.keyboard.press('Escape').catch(() => {});
+      // Klik lesson_card pertama yang belum ada completed_check.
+      const clickedCard = await page.evaluate(() => {
+        const cards = [...document.querySelectorAll('[data-testid="lesson_card"]')];
+        const target = cards.find((card) => !card.querySelector('[data-testid="completed_check"]'));
+        if (!target) return null;
+        target.scrollIntoView({ block: 'center' });
+        target.click();
+        return (target.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      }).catch(() => null);
+      await settle(page, 1500);
+      await hideConsent(page);
+      steps.push({ ...(await snapshot(page, 'incomplete-card')), clicked: clickedCard });
+      entered = await clickButton(page, (t) => /mulai|start|lanjutkan|continue|belajar/i.test(t));
+      if (!entered) {
+        // Tombol dialog mungkin bukan <button>: klik elemen teks persis.
+        entered = await page.evaluate(() => {
+          const els = [...document.querySelectorAll('div,span,a,button')];
+          const el = els.find((e) => /^(mulai|start|lanjutkan|continue|mulai belajar|mulai lesson)$/i.test((e.innerText || '').trim()));
+          if (!el) return null;
+          el.click();
+          return (el.innerText || '').trim();
+        }).catch(() => null);
+        if (entered) await settle(page, 1500);
       }
     }
     await hideConsent(page);
@@ -376,9 +392,22 @@ async function main() {
           for (const m of text.matchAll(/["'`](https:\/\/api\.busuu\.com\/[A-Za-z0-9/_-]{2,80})["'`]/g)) found.add(m[1]);
         } catch {}
       }
-      return [...found].sort().slice(0, 300);
+      const contexts = [];
+      for (const src of scripts) {
+        try {
+          const text = await (await fetch(src)).text();
+          for (const kw of ['mark_entity', 'users/events', 'progress/', 'completed', 'submit', 'exercise']) {
+            let idx = 0; let n = 0;
+            while (n < 4 && (idx = text.indexOf(kw, idx)) >= 0) {
+              contexts.push(text.slice(Math.max(0, idx - 160), idx + 220));
+              idx += kw.length; n += 1;
+            }
+          }
+        } catch {}
+      }
+      return { hints: [...found].sort().slice(0, 300), contexts: contexts.slice(0, 60) };
     }).catch(() => []);
-    console.log(`Bundle hints: ${bundleHints.join(' ')}`);
+    console.log(`Bundle hints: ${(bundleHints.hints || []).join(' ')}`);
     const writes = calls.filter((c) => c.method !== 'GET');
     const report = {
       mode: MODE,
