@@ -299,6 +299,27 @@ async function main() {
 
         const completedLevel = await get('https://api.busuu.com/progress/completed_level');
         out.completedLevel = completedLevel.body?.data ?? null;
+        out.componentSamples = [];
+        for (const componentId of ['unit_enc_1_2_3', 'grammar_review_en']) {
+          const component = await get(`https://api.busuu.com/api/v2/component/${componentId}`);
+          const walk = (node, depth = 0) => {
+            if (!node || typeof node !== 'object' || depth > 4) return null;
+            return {
+              id: node.id ?? null,
+              class: node.class ?? null,
+              type: node.type ?? null,
+              contentKeys: Object.keys(node.content ?? {}),
+              structureLength: node.structure?.length ?? null,
+              children: (node.structure ?? []).slice(0, 3).map((child) => walk(child, depth + 1)),
+            };
+          };
+          out.componentSamples.push({
+            componentId,
+            status: component.status,
+            topKeys: Object.keys(component.body ?? {}),
+            tree: walk(component.body),
+          });
+        }
         const streak = await get('https://api.busuu.com/api/users/progress/streak');
         out.streak = { status: streak.status, data: streak.body?.data ?? streak.body };
         return out;
@@ -323,15 +344,12 @@ async function main() {
       .catch(() => []);
     steps.push({ label: 'dashboard-clickables', url: safeUrl(page.url()), clickables });
 
-    const lessonNode = page
-      .locator('button,[role="button"]')
-      .filter({ hasText: /^animation$/i })
-      .nth(20);
+    const lessonNode = page.locator('[data-testid="lesson_card"]').nth(12);
     if ((await lessonNode.count().catch(() => 0)) > 0) {
       await lessonNode.click({ timeout: 8_000 }).catch(() => {});
       await settle(page);
       await hideConsentOverlay(page);
-      steps.push({ ...(await pageSnapshot(page, 'lesson-node')), clicked: 'animation[20]' });
+      steps.push({ ...(await pageSnapshot(page, 'lesson-node')), clicked: 'lesson_card[12]' });
       const startClick = await clickByText(page, [
         /^mulai lesson/i,
         /^start lesson/i,
