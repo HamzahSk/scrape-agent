@@ -129,18 +129,31 @@ async function probeVideoFormat(url) {
   return result;
 }
 
-const report = { language, units: [], videoFormat: null };
+const report = { language, units: [], videoFormat: null, videoFormats: [] };
+const probedVideoUrls = new Set();
 for (const unit of units) {
   const body = await get(`/api/v2/component/${encodeURIComponent(unit.unitId)}`);
-  if (!report.videoFormat) {
-    for (const entity of Object.values(body.entity_map ?? {})) {
-      const videoUrl = entity?.video_urls?.mp4?.M || entity?.video_urls?.mp4?.S || entity?.video_urls?.mp4?.L;
-      if (typeof videoUrl === 'string' && videoUrl.startsWith('https://')) {
-        report.videoFormat = await probeVideoFormat(videoUrl).catch((error) => ({ error: String(error?.message || error).slice(0, 160) }));
-        break;
-      }
+  // Semua URL video (entity + content exercise), maks 10, untuk membedakan
+  // video frasa kecil vs video episode comprehension yang besar.
+  const videoUrls = [];
+  const collectVideos = (value, trail) => {
+    if (Array.isArray(value)) { for (const item of value) collectVideos(item, trail); return; }
+    if (!value || typeof value !== 'object') return;
+    for (const [key, item] of Object.entries(value)) {
+      if (typeof item === 'string' && item.startsWith('https://') && /\.mp4(\?|$)/i.test(item)) {
+        videoUrls.push({ trail: `${trail}.${key}`, url: item });
+      } else collectVideos(item, `${trail}.${key}`);
     }
+  };
+  collectVideos(body.entity_map ?? {}, 'entity_map');
+  collectVideos(body.structure ?? [], 'structure');
+  for (const { trail, url } of videoUrls) {
+    if (probedVideoUrls.has(url) || report.videoFormats.length >= 10) continue;
+    probedVideoUrls.add(url);
+    const format = await probeVideoFormat(url).catch((error) => ({ error: String(error?.message || error).slice(0, 160) }));
+    report.videoFormats.push({ trail: trail.replace(/\.[^.]+$/, ''), unitType: body.type ?? unit.unitType, ...format });
   }
+  report.videoFormat = report.videoFormats[0] ?? null;
   const media = {};
   collectMedia(body, '', media);
   const entityKeys = new Set();
