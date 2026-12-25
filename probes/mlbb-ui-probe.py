@@ -145,7 +145,7 @@ def tap_rel(fx, fy, label=""):
     tap(SCREEN[0] * fx, SCREEN[1] * fy, label=label)
 
 
-def find(words, *phrases):
+def find(words, *phrases, min_y=0):
     """Cari frasa (1+ kata) di hasil OCR; return (cx, cy) atau None."""
     lowered = [re.sub(r"[^a-z0-9]", "", w[0].lower()) for w in words]
     for phrase in phrases:
@@ -154,7 +154,7 @@ def find(words, *phrases):
         if not parts:
             continue
         for i in range(len(lowered) - len(parts) + 1):
-            if lowered[i:i + len(parts)] == parts:
+            if lowered[i:i + len(parts)] == parts and words[i][2] >= min_y:
                 sel = words[i:i + len(parts)]
                 cx = (sel[0][1] + sel[-1][1] + sel[-1][3]) / 2
                 cy = (sel[0][2] + sel[0][4] / 2)
@@ -264,7 +264,7 @@ def main():
             tap_rel(0.59, 0.5, label="tutup birthday picker")
             time.sleep(3)
             text, words, shot = snap_ocr("birthday-picked")
-            pos = find(words, "confirm", "continue", "done", "ok")
+            pos = find(words, "confirm", "continue", "done", "ok", min_y=SCREEN[1]*0.55)
             if pos:
                 tap(*pos, label="birthday confirm")
             else:
@@ -285,7 +285,7 @@ def main():
         for label in ["continue", "skip", "confirm", "start game", "start",
                       "enter game", "play", "next", "ok", "claim",
                       "close", "later", "not now", "agree", "accept"]:
-            pos = find(words, label)
+            pos = find(words, label, min_y=SCREEN[1]*0.35)
             if pos:
                 # Hindari tap "close app" dialog ANR.
                 if label == "close" and "responding" in text:
