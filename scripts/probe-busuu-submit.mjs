@@ -385,7 +385,7 @@ async function main() {
       for (const ex of before.exercises) {
         if (!['24', 'fill-gap-typing'].includes(ex.type)) continue;
         const phrase = ex.content?.sentence?.phrase || ex.content?.entity?.phrase || '';
-        for (const m of String(phrase).matchAll(/\[k\]([^[]+)\[\/k\]/g)) tokenQueue.push(m[1]);
+        for (const m of String(phrase).matchAll(/\[k\]([^[]+)\[\/k\]/g)) tokenQueue.push({ token: m[1], numbered: ex.type === 'fill-gap-typing' });
       }
       console.log(`Token urutan: ${JSON.stringify(tokenQueue)}`);
       console.log(`Kandidat jawaban dari component: ${candidates.length}`);
@@ -418,8 +418,10 @@ async function main() {
           }
         }
         if (!acted && tokenQueue.length) {
-          const token = tokenQueue[0];
-          acted = await clickButton(page, (t) => t.trim() === token || t.trim().startsWith(`${token} `));
+          const { token, numbered } = tokenQueue[0];
+          acted = await clickButton(page, (t) => numbered
+            ? new RegExp(`^${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\d+$`).test(t.trim())
+            : t.trim() === token);
           if (acted) { tokenQueue.shift(); acted = `token:${acted}`; }
         }
         if (!acted) {
