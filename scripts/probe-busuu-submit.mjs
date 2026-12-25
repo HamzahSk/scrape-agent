@@ -260,6 +260,7 @@ async function main() {
     await hideConsent(page);
     const before = await apiState(page);
     steps.push(await snapshot(page, 'dashboard'));
+    console.log(`Incomplete: ${JSON.stringify((before.incomplete||[]).slice(0,10).map(i=>[i.level,i.objectiveTitle,i.objectiveStatus]))}`);
     console.log(`Progress sebelum: exercisesDone=${before.exercisesDone} completed=${before.progressCompleted}/${before.progressEntries} next=${before.next?.unitId} (${before.exercises.length} exercise)`);
 
     // Masuk alur learn: klik judul objective berikutnya di timeline.
@@ -269,7 +270,10 @@ async function main() {
       const locator = page.getByText(title, { exact: false }).first();
       if ((await locator.count().catch(() => 0)) > 0) {
         await locator.scrollIntoViewIfNeeded().catch(() => {});
-        await locator.click({ timeout: 6_000 }).catch(() => {});
+        await locator.evaluate((el) => {
+          const target = el.closest('[data-testid="lesson_card"],button,a,[role="button"]') || el;
+          target.click();
+        }).catch(() => {});
         await settle(page, 1200);
         await hideConsent(page);
         steps.push({ ...(await snapshot(page, 'objective-click')), clicked: title });
@@ -281,7 +285,7 @@ async function main() {
     if (!entered) {
       const cards = page.locator('[data-testid="lesson_card"]');
       const total = await cards.count().catch(() => 0);
-      for (let i = 0; i < total && !entered; i += 1) {
+      for (let i = 0; i < Math.min(total, 12) && !entered; i += 1) {
         await cards.nth(i).click({ timeout: 5_000 }).catch(() => {});
         await settle(page, 1000);
         await hideConsent(page);
