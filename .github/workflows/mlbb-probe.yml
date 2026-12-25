@@ -1,0 +1,16 @@
+name: mlbb-probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Probe versi klien MLBB (guest login)
+        run: node probes/mlbb-version-probe.mjs
