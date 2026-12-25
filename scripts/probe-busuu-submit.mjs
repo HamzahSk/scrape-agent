@@ -279,7 +279,14 @@ async function main() {
     // Masuk alur learn: klik judul objective berikutnya di timeline.
     let entered = await clickButton(page, (t) => /^belajar$/i.test(t.trim()));
     if (entered) { await hideConsent(page); steps.push({ ...(await snapshot(page, 'nav-belajar')), clicked: entered }); entered = null; }
-    const titles = [before.next?.objectiveTitle, before.next?.objectiveTitleEn].filter(Boolean);
+    for (const lessonId of [before.next?.unitId, before.next?.objectiveId].filter(Boolean)) {
+      await page.goto(`https://www.busuu.com/learning/course/start/${lessonId}`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+      await settle(page);
+      await hideConsent(page);
+      steps.push({ ...(await snapshot(page, 'direct-lesson-route')), clicked: lessonId });
+      if (!/dashboard/.test(page.url())) { entered = lessonId; break; }
+    }
+    const titles = entered ? [] : [before.next?.objectiveTitle, before.next?.objectiveTitleEn].filter(Boolean);
     for (const title of titles) {
       const locator = page.getByText(title, { exact: false }).first();
       if ((await locator.count().catch(() => 0)) > 0) {
@@ -398,10 +405,10 @@ async function main() {
       for (const src of scripts) {
         try {
           const text = await (await fetch(src)).text();
-          for (const kw of ['transactionId', 'LEARNING_PROGRESS_EVENTS', '/learning/']) {
+          for (const kw of ['learning_item_details', 'sendExerciseCompletedEvent', '/learning/:type']) {
             let idx = 0; let n = 0;
             while (n < 8 && (idx = text.indexOf(kw, idx)) >= 0) {
-              contexts.push(text.slice(Math.max(0, idx - 300), idx + 420));
+              contexts.push(text.slice(Math.max(0, idx - 200), idx + 1100));
               idx += kw.length; n += 1;
             }
           }
