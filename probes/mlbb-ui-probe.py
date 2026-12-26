@@ -271,6 +271,12 @@ def main():
                 tap_rel(0.5, 0.72, label="birthday Continue (koordinat)")
             time.sleep(6)
             continue
+        # Dialog User Agreement: kata Accept di tombol emas sering tak
+        # terbaca OCR; koordinatnya dikenal dari screenshot.
+        if "user agreement" in text and "decline" in text:
+            tap_rel(0.595, 0.826, label="Accept (koordinat)")
+            time.sleep(6)
+            continue
         # Layar sparse (dialog biru OCR gagal): tombol emas biasanya
         # Accept kanan-bawah / Continue tengah-bawah.
         if len(text) < 60 and birthday_tried >= 1:
